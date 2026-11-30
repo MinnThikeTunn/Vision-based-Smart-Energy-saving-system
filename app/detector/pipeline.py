@@ -89,7 +89,7 @@ class VisionPipeline:
             # BUFFERSIZE=1 stops OpenCV from handing us old queued frames (this is the main
             # cause of "the video is delayed / motion looks slow").
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*"MJPG"))
             if self.camera_width:
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.camera_width)
             if self.camera_height:
