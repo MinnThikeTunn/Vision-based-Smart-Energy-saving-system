@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 
-def export_model(model_path: str = "yolov8n.pt", output_format: str = "onnx") -> bool:
+def export_model(model_path: str = "yolov8n.pt", output_format: str = "onnx", imgsz: int = 320) -> bool:
     print(f"==================================================")
     print(f" Exporting YOLO Model ({model_path}) -> {output_format.upper()} ")
     print(f"==================================================")
@@ -27,7 +27,7 @@ def export_model(model_path: str = "yolov8n.pt", output_format: str = "onnx") ->
 
         print(f"Exporting to {output_format} format...")
         t1 = time.time()
-        exported_path = model.export(format=output_format)
+        exported_path = model.export(format=output_format, imgsz=imgsz, simplify=True)
         print(f"Export successful in {time.time() - t1:.2f}s! Exported model saved at: {exported_path}")
         return True
     except Exception as e:

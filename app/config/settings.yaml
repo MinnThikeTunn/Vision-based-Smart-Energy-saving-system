@@ -45,9 +45,11 @@ camera:
   width: 640
 detector:
   backend: auto
-  confidence_threshold: 0.5
+  confidence_threshold: 0.35
   device: cpu
+  imgsz: 320
   model_name: yolov8n.pt
+  tracker: bytetrack
 devices:
   lamp:
     assigned_zone: Zone 1

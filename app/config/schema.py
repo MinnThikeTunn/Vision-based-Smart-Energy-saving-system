@@ -14,6 +14,8 @@ class DetectorConfig(BaseModel):
     confidence_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     device: str = Field(default="cpu", description="Inference device (cpu, cuda)")
     backend: str = Field(default="auto", description="Inference runtime backend: auto, onnx, pytorch, dummy")
+    imgsz: int = Field(default=320, ge=160, le=1280, description="YOLO input size. Smaller = faster (320 is ~4x faster than 640)")
+    tracker: str = Field(default="bytetrack", description="Tracker: bytetrack, botsort, centroid")
 
 
 class PrivacyConfig(BaseModel):

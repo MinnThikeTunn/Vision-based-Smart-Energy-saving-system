@@ -142,70 +142,128 @@ class DummyDetector(BaseDetector):
         return boxes, count, annotated
 
 
+def _render_tracked(annotated, tracked_objects, w, h, spatial_zones, confidence=0.90):
+    """Draw boxes/labels for tracked people and build the boxes list. Shared by all detectors."""
+    boxes = []
+    for obj_id, data in tracked_objects.items():
+        x1, y1, x2, y2, cx, cy = map(int, data[:6])
+        zone = match_box_to_zone([x1, y1, x2, y2], w, h, spatial_zones, min_overlap_ratio=0.3)
+        label = f"ID #{obj_id} [{zone}]" if zone else f"ID #{obj_id}"
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 0), 2)
+        cv2.circle(annotated, (cx, cy), 4, (0, 255, 255), -1)
+        cv2.putText(annotated, label, (x1, max(15, y1 - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+        boxes.append({"bbox": [x1, y1, x2, y2], "confidence": confidence, "id": obj_id, "zone": zone})
+    count = len(boxes)
+    cv2.putText(
+        annotated,
+        f"Occupants: {count}",
+        (20, 40),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.9,
+        (0, 255, 0) if count > 0 else (0, 0, 255),
+        2,
+    )
+    return boxes, count
+
+
 class YOLOPersonDetector(BaseDetector):
+    """
+    YOLOv8 person detector.
+
+    Speed/accuracy changes vs the original:
+    * classes=[0]      -> NMS only looks at people (faster, no wasted boxes)
+    * imgsz=320        -> far fewer pixels for the CPU to chew through (default was 640)
+    * half precision   -> only on CUDA
+    * warm-up pass     -> first real frame is no longer slow
+    * ByteTrack        -> Kalman-filter motion model + uses LOW-confidence boxes to keep
+                          tracks alive (partially hidden person at a desk is NOT lost).
+                          Falls back to the old CentroidTracker if ByteTrack is unavailable.
+    """
+
     def __init__(
         self,
         model_name: str = "yolov8n.pt",
         confidence_threshold: float = 0.5,
         device: str = "cpu",
+        imgsz: int = 320,
+        tracker: str = "bytetrack",
     ):
         if YOLO is None:
             raise RuntimeError("ultralytics package is required for YOLOPersonDetector")
         self.model_name = model_name
-        self.model = YOLO(model_name)
+        self.model = YOLO(model_name, task="detect") if model_name.endswith(".onnx") else YOLO(model_name)
         self.confidence_threshold = confidence_threshold
         self.device = device
-        self.tracker = CentroidTracker()
+        self.imgsz = imgsz
+        self.tracker_name = tracker.lower()
+        self.tracker = CentroidTracker()  # fallback tracker
+        self._use_builtin_tracker = self.tracker_name in ("bytetrack", "botsort")
+        self._warm_up()
 
-    def detect(self, frame: np.ndarray, spatial_zones: list | None = None) -> tuple[list[dict], int, np.ndarray]:
-        results = self.model(
+    @property
+    def _half(self) -> bool:
+        return str(self.device).startswith(("cuda", "0"))
+
+    def _warm_up(self) -> None:
+        try:
+            dummy = np.zeros((self.imgsz, self.imgsz, 3), dtype=np.uint8)
+            self.model.predict(dummy, verbose=False, device=self.device, imgsz=self.imgsz, classes=[0])
+        except Exception:
+            pass
+
+    def _infer_with_builtin_tracker(self, frame: np.ndarray):
+        """Returns {id: [x1,y1,x2,y2,cx,cy]} using ultralytics ByteTrack/BoT-SORT."""
+        results = self.model.track(
+            frame,
+            persist=True,
+            tracker=f"{self.tracker_name}.yaml",
+            verbose=False,
+            device=self.device,
+            conf=self.confidence_threshold,
+            imgsz=self.imgsz,
+            classes=[0],
+            half=self._half,
+        )
+        tracked = {}
+        if results and results[0].boxes is not None and results[0].boxes.id is not None:
+            xyxy = results[0].boxes.xyxy.cpu().numpy().astype(float)
+            ids = results[0].boxes.id.cpu().numpy().astype(int)
+            for (x1, y1, x2, y2), tid in zip(xyxy, ids):
+                tracked[int(tid)] = [x1, y1, x2, y2, (x1 + x2) / 2.0, (y1 + y2) / 2.0]
+        return tracked
+
+    def _infer_with_centroid_tracker(self, frame: np.ndarray):
+        results = self.model.predict(
             frame,
             verbose=False,
             device=self.device,
             conf=self.confidence_threshold,
+            imgsz=self.imgsz,
+            classes=[0],
+            half=self._half,
         )
-        annotated = draw_spatial_zones(frame, spatial_zones=spatial_zones)
-        h, w = frame.shape[:2]
-
         raw_rects = []
         if len(results) > 0 and results[0].boxes is not None:
             for box in results[0].boxes:
-                cls_id = int(box.cls[0].item())
-                if cls_id == 0:  # Person class
+                if int(box.cls[0].item()) == 0:
                     xyxy = box.xyxy[0].cpu().numpy().astype(float)
                     raw_rects.append([xyxy[0], xyxy[1], xyxy[2], xyxy[3]])
+        return self.tracker.update(raw_rects)
 
-        tracked_objects = self.tracker.update(raw_rects)
+    def detect(self, frame: np.ndarray, spatial_zones: list | None = None) -> tuple[list[dict], int, np.ndarray]:
+        tracked_objects = None
+        if self._use_builtin_tracker:
+            try:
+                tracked_objects = self._infer_with_builtin_tracker(frame)
+            except Exception as exc:  # e.g. missing 'lap' package -> fall back, don't crash
+                print(f"[WARNING] {self.tracker_name} unavailable ({exc}); using CentroidTracker fallback.")
+                self._use_builtin_tracker = False
+        if tracked_objects is None:
+            tracked_objects = self._infer_with_centroid_tracker(frame)
 
-        boxes = []
-        for obj_id, data in tracked_objects.items():
-            x1, y1, x2, y2, cx, cy = map(int, data)
-            zone = match_box_to_zone([x1, y1, x2, y2], w, h, spatial_zones, min_overlap_ratio=0.3)
-            label = f"ID #{obj_id} [{zone}]" if zone else f"ID #{obj_id}"
-            cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 0), 2)
-            cv2.circle(annotated, (cx, cy), 4, (0, 255, 255), -1)
-            cv2.putText(
-                annotated,
-                label,
-                (x1, y1 - 10),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
-                (0, 255, 0),
-                2,
-            )
-            boxes.append({"bbox": [x1, y1, x2, y2], "confidence": 0.90, "id": obj_id, "zone": zone})
-
-        count = len(tracked_objects)
-        cv2.putText(
-            annotated,
-            f"Occupants: {count}",
-            (20, 40),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.9,
-            (0, 255, 0) if count > 0 else (0, 0, 255),
-            2,
-        )
-
+        annotated = draw_spatial_zones(frame, spatial_zones=spatial_zones)
+        h, w = frame.shape[:2]
+        boxes, count = _render_tracked(annotated, tracked_objects, w, h, spatial_zones)
         return boxes, count, annotated
 
 
@@ -219,8 +277,16 @@ class ONNXPersonDetector(YOLOPersonDetector):
         model_name: str = "yolov8n.onnx",
         confidence_threshold: float = 0.5,
         device: str = "cpu",
+        imgsz: int = 320,
+        tracker: str = "bytetrack",
     ):
-        super().__init__(model_name=model_name, confidence_threshold=confidence_threshold, device=device)
+        super().__init__(
+            model_name=model_name,
+            confidence_threshold=confidence_threshold,
+            device=device,
+            imgsz=imgsz,
+            tracker=tracker,
+        )
 
 
 def create_detector(
@@ -228,6 +294,8 @@ def create_detector(
     confidence_threshold: float = 0.5,
     device: str = "cpu",
     backend: str = "auto",
+    imgsz: int = 320,
+    tracker: str = "bytetrack",
 ) -> BaseDetector:
     """
     Inference Backend Cascade Factory.
@@ -253,6 +321,8 @@ def create_detector(
                     model_name=onnx_candidate,
                     confidence_threshold=confidence_threshold,
                     device=device,
+                    imgsz=imgsz,
+                    tracker=tracker,
                 )
             except Exception:
                 if backend_lower == "onnx":
@@ -267,6 +337,8 @@ def create_detector(
                     model_name=pt_candidate,
                     confidence_threshold=confidence_threshold,
                     device=device,
+                    imgsz=imgsz,
+                    tracker=tracker,
                 )
             except Exception:
                 if backend_lower == "pytorch":

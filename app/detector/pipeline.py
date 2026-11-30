@@ -16,14 +16,31 @@ class VisionPipeline:
         capture_func: Callable[[], np.ndarray | None] | None = None,
         fps_target: int = 30,
         anonymize_faces: bool = False,
+        camera_width: int | None = None,
+        camera_height: int | None = None,
+        jpeg_quality: int = 80,
     ):
         self.detector = detector or DummyDetector()
         self.camera_index = camera_index
         self.custom_capture_func = capture_func
         self.fps_target = fps_target
         self.anonymize_faces = anonymize_faces
+        self.camera_width = camera_width
+        self.camera_height = camera_height
+        self.jpeg_quality = jpeg_quality
 
         self._lock = threading.Lock()
+        # FIX: inference used to poll with time.sleep(1/fps) AFTER every inference, adding
+        # ~33 ms of dead time per frame and often processing the same frame twice.
+        # Now the inference thread sleeps on this Condition and wakes the instant a NEW frame arrives.
+        self._frame_cond = threading.Condition()
+        self._raw_frame_id: int = 0
+        self._processed_frame_id: int = 0
+        self._last_splat_time: float | None = None
+        self._zones_cache: list = []
+        self._zones_cache_time: float = 0.0
+        self.measured_fps: float = 0.0
+        self.last_inference_ms: float = 0.0
         self._raw_frame: np.ndarray | None = None
         self._processed_frame: np.ndarray | None = None
         self._occupant_count: int = 0
@@ -53,15 +70,31 @@ class VisionPipeline:
         self._anonymize_buf: np.ndarray | None = None
         self._out_buf: np.ndarray | None = None
 
+    def _open_camera(self) -> None:
+        """Open the webcam with low-latency settings."""
+        backend = cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
+        with contextlib.suppress(Exception):
+            cap = cv2.VideoCapture(self.camera_index, backend)
+            # FIX: camera.width/height/fps from settings.yaml were never applied, so the webcam
+            # could run at its default (often 1280x720 or higher) and MJPEG-compress on the camera.
+            # BUFFERSIZE=1 stops OpenCV from handing us old queued frames (this is the main
+            # cause of "the video is delayed / motion looks slow").
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            if self.camera_width:
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.camera_width)
+            if self.camera_height:
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.camera_height)
+            cap.set(cv2.CAP_PROP_FPS, self.fps_target)
+            self._cap = cap
+
     def start(self) -> None:
         if self.is_running:
             return
 
         self.is_running = True
         if self.custom_capture_func is None:
-            backend = cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
-            with contextlib.suppress(Exception):
-                self._cap = cv2.VideoCapture(self.camera_index, backend)
+            self._open_camera()
 
         self._capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
         self._inference_thread = threading.Thread(target=self._inference_loop, daemon=True)
@@ -71,6 +104,8 @@ class VisionPipeline:
 
     def stop(self) -> None:
         self.is_running = False
+        with self._frame_cond:
+            self._frame_cond.notify_all()
         if self._cap is not None:
             with contextlib.suppress(Exception):
                 self._cap.release()
@@ -125,9 +160,7 @@ class VisionPipeline:
                         self._cap.release()
                     self._cap = None
 
-                backend = cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
-                with contextlib.suppress(Exception):
-                    self._cap = cv2.VideoCapture(self.camera_index, backend)
+                self._open_camera()
                 continue
 
             elif frame is None:
@@ -138,10 +171,19 @@ class VisionPipeline:
                 self._raw_buf = self._ensure_buffer(self._raw_buf, frame.shape)
                 np.copyto(self._raw_buf, frame)
                 self._raw_frame = self._raw_buf
+                self._raw_frame_id += 1
+            with self._frame_cond:
+                self._frame_cond.notify_all()
 
-            elapsed = time.time() - start_time
-            sleep_time = max(0.001, frame_interval - elapsed)
-            time.sleep(sleep_time)
+            if self.custom_capture_func is not None:
+                elapsed = time.time() - start_time
+                time.sleep(max(0.001, frame_interval - elapsed))
+            else:
+                # FIX (video delay): a real webcam read() already blocks until the next frame.
+                # Sleeping here made us consume frames exactly as fast as they arrive, so any frames
+                # queued in the Windows driver were NEVER drained and the video stayed permanently late.
+                # Reading without throttling lets us drain the queue and always hold the newest frame.
+                time.sleep(0.002)
 
     def _apply_anonymization(self, frame: np.ndarray, boxes: list) -> np.ndarray:
         """Apply Gaussian blur over detected person regions for privacy canvas anonymization using static buffer."""
@@ -169,10 +211,16 @@ class VisionPipeline:
             self._acc_5m = np.zeros((h, w), dtype=np.float32)
             self._acc_session = np.zeros((h, w), dtype=np.float32)
 
-        # 1. Temporal decay on all channels
-        self._acc_instant *= self.alpha_instant
-        self._acc_5m *= self.alpha_5m
-        self._acc_session *= self.alpha_session
+        # 1. Temporal decay on all channels.
+        # FIX: decay used to be applied once per inference tick, so heatmap fade speed changed with
+        # the FPS. It is now scaled by real elapsed time (alphas are defined "per 1/30 s").
+        now = time.time()
+        dt = (now - self._last_splat_time) if self._last_splat_time is not None else (1.0 / 30.0)
+        self._last_splat_time = now
+        ticks = max(0.0, min(dt * 30.0, 90.0))
+        self._acc_instant *= self.alpha_instant ** ticks
+        self._acc_5m *= self.alpha_5m ** ticks
+        self._acc_session *= self.alpha_session ** ticks
 
         # 2. Gaussian splatting per detected footprint center
         sigma = 25
@@ -194,40 +242,78 @@ class VisionPipeline:
                     self._acc_5m[y_min:y_max, x_min:x_max] += gaussian
                     self._acc_session[y_min:y_max, x_min:x_max] += gaussian
 
+    def _get_spatial_zones(self) -> list:
+        """Zones from settings, refreshed at most once per second (was: YAML parsed every frame)."""
+        now = time.time()
+        if now - self._zones_cache_time > 1.0:
+            try:
+                from app.config.loader import load_settings
+                self._zones_cache = load_settings().spatial_zones
+            except Exception:
+                pass
+            self._zones_cache_time = now
+        return self._zones_cache
+
     def _inference_loop(self) -> None:
+        last_seen_id = 0
+        fps_window_start = time.time()
+        fps_frames = 0
+
         while self.is_running:
+            # Sleep until the capture thread publishes a frame we have not processed yet.
+            with self._frame_cond:
+                self._frame_cond.wait_for(
+                    lambda: (not self.is_running) or self._raw_frame_id != last_seen_id,
+                    timeout=0.5,
+                )
+            if not self.is_running:
+                break
+
             frame_to_process = None
             with self._lock:
-                if self._raw_frame is not None:
+                if self._raw_frame is not None and self._raw_frame_id != last_seen_id:
                     self._infer_buf = self._ensure_buffer(self._infer_buf, self._raw_frame.shape)
                     np.copyto(self._infer_buf, self._raw_frame)
                     frame_to_process = self._infer_buf
+                    last_seen_id = self._raw_frame_id
 
-            if frame_to_process is not None:
-                spatial_zones = []
-                try:
-                    from app.config.loader import load_settings
-                    spatial_zones = load_settings().spatial_zones
-                except Exception:
-                    pass
+            if frame_to_process is None:
+                continue
 
-                boxes, count, annotated = self.detector.detect(frame_to_process, spatial_zones=spatial_zones)
+            t0 = time.time()
+            try:
+                boxes, count, annotated = self.detector.detect(
+                    frame_to_process, spatial_zones=self._get_spatial_zones()
+                )
+            except Exception as exc:
+                print(f"[WARNING] Detector error: {exc}")
+                time.sleep(0.05)
+                continue
 
-                if self.anonymize_faces and len(boxes) > 0:
-                    annotated = self._apply_anonymization(annotated, boxes)
+            if self.anonymize_faces and len(boxes) > 0:
+                annotated = self._apply_anonymization(annotated, boxes)
 
-                active_zones = list(set(b["zone"] for b in boxes if isinstance(b, dict) and b.get("zone")))
+            active_zones = list(set(b["zone"] for b in boxes if isinstance(b, dict) and b.get("zone")))
 
-                with self._lock:
-                    self._splat_footprints(frame_to_process.shape, boxes)
-                    self._processed_buf = self._ensure_buffer(self._processed_buf, annotated.shape)
-                    np.copyto(self._processed_buf, annotated)
-                    self._processed_frame = self._processed_buf
-                    self._occupant_count = count
-                    self._boxes = boxes
-                    self._active_zones = active_zones
+            with self._lock:
+                self._splat_footprints(frame_to_process.shape, boxes)
+                self._processed_buf = self._ensure_buffer(self._processed_buf, annotated.shape)
+                np.copyto(self._processed_buf, annotated)
+                self._processed_frame = self._processed_buf
+                self._processed_frame_id += 1
+                self._occupant_count = count
+                self._boxes = boxes
+                self._active_zones = active_zones
 
-            time.sleep(1.0 / self.fps_target)
+            with self._frame_cond:
+                self._frame_cond.notify_all()
+
+            self.last_inference_ms = (time.time() - t0) * 1000.0
+            fps_frames += 1
+            if time.time() - fps_window_start >= 2.0:
+                self.measured_fps = fps_frames / (time.time() - fps_window_start)
+                fps_frames = 0
+                fps_window_start = time.time()
 
     def _get_accumulator_matrix(self, window: str = "instant") -> np.ndarray | None:
         if window == "5m":
@@ -235,6 +321,11 @@ class VisionPipeline:
         elif window == "session":
             return self._acc_session
         return self._acc_instant
+
+    def get_status(self) -> tuple[int, list[str]]:
+        """Occupant count + active zones WITHOUT copying the video frame (used by the websocket)."""
+        with self._lock:
+            return self._occupant_count, list(self._active_zones)
 
     def get_latest_processed(
         self,
@@ -325,34 +416,89 @@ class VisionPipeline:
                 if window in ("session", "all") and self._acc_session is not None:
                     self._acc_session.fill(0)
 
+    def get_live_display(
+        self,
+        draw_heatmap: bool = False,
+        window: str = "instant",
+        alpha: float = 0.3,
+    ) -> np.ndarray | None:
+        """
+        Low-latency display frame: the NEWEST camera frame with the LATEST boxes drawn on top.
+
+        FIX (video delay): the stream used to show the frame AFTER YOLO finished with it, so the
+        picture always trailed the camera by the full inference time. Now the video runs at camera
+        speed and only the boxes are a few milliseconds behind.
+        Falls back to the processed frame when face anonymization is on (a lagging blur could
+        reveal a moving person).
+        """
+        if self.anonymize_faces:
+            frame, _, _ = self.get_latest_processed(draw_heatmap=draw_heatmap, window=window, alpha=alpha)
+            return frame
+
+        with self._lock:
+            if self._raw_frame is None:
+                return None
+            live = self._raw_frame.copy()
+            boxes = list(self._boxes)
+            count = self._occupant_count
+
+        from app.detector.person_detector import draw_spatial_zones
+
+        frame = draw_spatial_zones(live, spatial_zones=self._get_spatial_zones())
+        for b in boxes:
+            x1, y1, x2, y2 = b["bbox"]
+            label = f"ID #{b.get('id')}" + (f" [{b['zone']}]" if b.get("zone") else "")
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.putText(frame, label, (x1, max(15, y1 - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+        cv2.putText(
+            frame, f"Occupants: {count}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
+            (0, 255, 0) if count > 0 else (0, 0, 255), 2,
+        )
+
+        if draw_heatmap:
+            with self._lock:
+                acc_map = self._get_accumulator_matrix(window)
+                norm = None
+                if acc_map is not None:
+                    norm = np.clip((acc_map / self.max_saturation_sec) * 255.0, 0, 255).astype(np.uint8)
+            if norm is not None and norm.shape[:2] == frame.shape[:2]:
+                overlay = cv2.applyColorMap(norm, cv2.COLORMAP_JET)
+                a_ = max(0.0, min(1.0, alpha))
+                frame = cv2.addWeighted(frame, 1.0 - a_, overlay, a_, 0)
+        return frame
+
     def generate_mjpeg_stream(
         self,
         draw_heatmap: bool = False,
         window: str = "instant",
         alpha: float = 0.3,
     ):
+        # Encodes only when a NEW camera frame exists, at JPEG quality 80.
+        encode_params = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
+        last_sent_id = -1
         while self.is_running:
-            frame, _, _ = self.get_latest_processed(
-                draw_heatmap=draw_heatmap, window=window, alpha=alpha
-            )
+            with self._frame_cond:
+                self._frame_cond.wait_for(
+                    lambda: (not self.is_running) or self._raw_frame_id != last_sent_id,
+                    timeout=0.5,
+                )
+            if not self.is_running:
+                break
+
+            frame = self.get_live_display(draw_heatmap=draw_heatmap, window=window, alpha=alpha)
             if frame is None:
                 frame = np.zeros((480, 640, 3), dtype=np.uint8)
                 cv2.putText(
-                    frame,
-                    "Connecting Camera...",
-                    (180, 240),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.8,
-                    (255, 255, 255),
-                    2,
+                    frame, "Connecting Camera...", (180, 240),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2,
                 )
+                time.sleep(0.1)
+            else:
+                last_sent_id = self._raw_frame_id
 
-            ret, jpeg = cv2.imencode(".jpg", frame)
+            ret, jpeg = cv2.imencode(".jpg", frame, encode_params)
             if ret:
-                frame_bytes = jpeg.tobytes()
                 yield (
                     b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n"
+                    b"Content-Type: image/jpeg\r\n\r\n" + jpeg.tobytes() + b"\r\n"
                 )
-            time.sleep(1.0 / self.fps_target)
-
