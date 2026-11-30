@@ -15,19 +15,23 @@ def get_vision_pipeline() -> VisionPipeline:
     global _pipeline_instance
     if _pipeline_instance is None:
         from app.config.loader import load_settings
-        from app.detector.person_detector import DummyDetector, YOLOPersonDetector
+        from app.detector.person_detector import DummyDetector, create_detector
 
         settings = load_settings()
         detector_cfg = settings.detector
         camera_cfg = settings.camera
 
         try:
-            detector = YOLOPersonDetector(
+            # FIX: create_detector() (ONNX -> PyTorch -> Dummy cascade) existed but was never used here.
+            detector = create_detector(
                 model_name=detector_cfg.model_name,
                 confidence_threshold=detector_cfg.confidence_threshold,
                 device=detector_cfg.device,
+                backend=detector_cfg.backend,
+                imgsz=detector_cfg.imgsz,
+                tracker=detector_cfg.tracker,
             )
-            print(f"Successfully loaded YOLOPersonDetector using model {detector_cfg.model_name}")
+            print(f"Loaded detector: {type(detector).__name__} (model {detector_cfg.model_name}, imgsz {detector_cfg.imgsz}, tracker {detector_cfg.tracker})")
         except Exception as e:
             print(f"[WARNING] Failed to load YOLO detector ({e}). Falling back to DummyDetector.")
             print("[HINT] Ensure uvicorn is started using the project virtual environment: .venv\\Scripts\\uvicorn.exe app.main:app --reload")
@@ -38,6 +42,8 @@ def get_vision_pipeline() -> VisionPipeline:
             camera_index=camera_cfg.index,
             fps_target=camera_cfg.fps,
             anonymize_faces=settings.privacy.anonymize_faces,
+            camera_width=camera_cfg.width,
+            camera_height=camera_cfg.height,
         )
         _pipeline_instance.start()
     else:

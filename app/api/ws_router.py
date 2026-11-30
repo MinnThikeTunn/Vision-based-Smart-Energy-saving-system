@@ -2,6 +2,7 @@ from typing import Any, Dict
 import asyncio
 import contextlib
 import json
+import threading
 import time
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -117,7 +118,11 @@ def build_telemetry_payload(pipeline: VisionPipeline | None = None) -> Dict[str,
     raw_count = 0
     active_zones = None
     if pipeline is not None:
-        _, raw_count, active_zones = pipeline.get_latest_processed()
+        # FIX: get_latest_processed() copied the whole video frame just to read the count.
+        if hasattr(pipeline, "get_status"):
+            raw_count, active_zones = pipeline.get_status()
+        else:
+            _, raw_count, active_zones = pipeline.get_latest_processed()
 
     current_time = time.time()
     snapshot = _state_machine.update(raw_count, current_time)
@@ -197,28 +202,62 @@ def build_telemetry_payload(pipeline: VisionPipeline | None = None) -> Dict[str,
     }
 
 
+TELEMETRY_INTERVAL_SEC = 0.2  # 5 updates/second
+_telemetry_lock = threading.Lock()  # telemetry mutates shared module state; serialize across clients
+
+
+def _locked_telemetry(pipeline) -> Dict[str, Any]:
+    with _telemetry_lock:
+        return build_telemetry_payload(pipeline)
+
+
 @router.websocket("/ws/status")
 async def websocket_status(websocket: WebSocket) -> None:
     await manager.connect(websocket)
     from app.api.video_router import get_vision_pipeline
-    try:
-        while True:
-            try:
-                data = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
-                payload = json.loads(data)
-                if payload.get("type") == "TOGGLE_DEVICE":
-                    device_id = payload.get("device_id")
-                    target_state = payload.get("state", "OFF")
-                    if device_id:
-                        _device_controller.set_device_state(
-                            device_id=device_id,
-                            state=target_state,
-                            reason="Manual dashboard override",
-                        )
-            except asyncio.TimeoutError:
-                pass
 
-            telemetry = build_telemetry_payload(get_vision_pipeline())
+    # FIX: the old loop did `await wait_for(receive_text(), timeout=1.0)` before every send, so when the
+    # browser was quiet (almost always) each telemetry update was delayed by a full SECOND.
+    # Receiving and sending now run as two independent tasks.
+    async def receiver() -> None:
+        while True:
+            data = await websocket.receive_text()
+            try:
+                payload = json.loads(data)
+            except ValueError:
+                continue
+            if payload.get("type") == "TOGGLE_DEVICE":
+                device_id = payload.get("device_id")
+                target_state = payload.get("state", "OFF")
+                if device_id:
+                    _device_controller.set_device_state(
+                        device_id=device_id,
+                        state=target_state,
+                        reason="Manual dashboard override",
+                    )
+
+    async def sender() -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            started = time.time()
+            # Telemetry does file/CSV work, so keep it off the event loop.
+            telemetry = await loop.run_in_executor(None, lambda: _locked_telemetry(get_vision_pipeline()))
             await websocket.send_json(telemetry)
+            await asyncio.sleep(max(0.0, TELEMETRY_INTERVAL_SEC - (time.time() - started)))
+
+    recv_task = asyncio.create_task(receiver())
+    send_task = asyncio.create_task(sender())
+    try:
+        done, pending = await asyncio.wait({recv_task, send_task}, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        for task in done:
+            exc = task.exception()
+            if exc is not None and not isinstance(exc, WebSocketDisconnect):
+                raise exc
     except WebSocketDisconnect:
+        pass
+    finally:
+        for task in (recv_task, send_task):
+            task.cancel()
         manager.disconnect(websocket)
