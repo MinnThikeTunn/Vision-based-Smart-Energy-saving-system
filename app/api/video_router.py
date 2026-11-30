@@ -1,7 +1,12 @@
+from pathlib import Path
 from typing import Optional
+import contextlib
+import threading
+import time
 import cv2
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel
 import numpy as np
 
 from app.detector.pipeline import VisionPipeline
@@ -9,61 +14,72 @@ from app.detector.pipeline import VisionPipeline
 router = APIRouter(prefix="/api", tags=["video"])
 
 _pipeline_instance: Optional[VisionPipeline] = None
+_pipeline_lock = threading.Lock()
+_imported_video_path: Optional[Path] = None
+UPLOAD_DIR = Path("storage/uploads")
+
+
+class VideoControlRequest(BaseModel):
+    action: str
+    position_sec: Optional[float] = None
+    delta_sec: Optional[float] = None
 
 
 def get_vision_pipeline() -> VisionPipeline:
     global _pipeline_instance
-    if _pipeline_instance is None:
-        from app.config.loader import load_settings
-        from app.detector.person_detector import DummyDetector, create_detector
+    with _pipeline_lock:
+        if _pipeline_instance is None:
+            from app.config.loader import load_settings
+            from app.detector.person_detector import DummyDetector, create_detector
 
-        settings = load_settings()
-        detector_cfg = settings.detector
-        camera_cfg = settings.camera
-
-        try:
-            # FIX: create_detector() (ONNX -> PyTorch -> Dummy cascade) existed but was never used here.
-            detector = create_detector(
-                model_name=detector_cfg.model_name,
-                confidence_threshold=detector_cfg.confidence_threshold,
-                device=detector_cfg.device,
-                backend=detector_cfg.backend,
-                imgsz=detector_cfg.imgsz,
-                tracker=detector_cfg.tracker,
-            )
-            print(f"Loaded detector: {type(detector).__name__} (model {detector_cfg.model_name}, imgsz {detector_cfg.imgsz}, tracker {detector_cfg.tracker})")
-        except Exception as e:
-            print(f"[WARNING] Failed to load YOLO detector ({e}). Falling back to DummyDetector.")
-            print("[HINT] Ensure uvicorn is started using the project virtual environment: .venv\\Scripts\\uvicorn.exe app.main:app --reload")
-            detector = DummyDetector()
-
-        _pipeline_instance = VisionPipeline(
-            detector=detector,
-            camera_index=camera_cfg.index,
-            fps_target=camera_cfg.fps,
-            anonymize_faces=settings.privacy.anonymize_faces,
-            camera_width=camera_cfg.width,
-            camera_height=camera_cfg.height,
-        )
-        _pipeline_instance.start()
-    else:
-        from app.config.loader import load_settings
-        from app.detector.person_detector import YOLOPersonDetector
-        try:
             settings = load_settings()
-            if isinstance(_pipeline_instance.detector, YOLOPersonDetector):
-                _pipeline_instance.detector.confidence_threshold = settings.detector.confidence_threshold
-                _pipeline_instance.detector.device = settings.detector.device
-            _pipeline_instance.anonymize_faces = settings.privacy.anonymize_faces
-        except Exception:
-            pass
+            detector_cfg = settings.detector
+            camera_cfg = settings.camera
 
-    return _pipeline_instance
+            try:
+                # FIX: create_detector() (ONNX -> PyTorch -> Dummy cascade) existed but was never used here.
+                detector = create_detector(
+                    model_name=detector_cfg.model_name,
+                    confidence_threshold=detector_cfg.confidence_threshold,
+                    device=detector_cfg.device,
+                    backend=detector_cfg.backend,
+                    imgsz=detector_cfg.imgsz,
+                    tracker=detector_cfg.tracker,
+                )
+                print(f"Loaded detector: {type(detector).__name__} (model {detector_cfg.model_name}, imgsz {detector_cfg.imgsz}, tracker {detector_cfg.tracker})")
+            except Exception as e:
+                print(f"[WARNING] Failed to load YOLO detector ({e}). Falling back to DummyDetector.")
+                print("[HINT] Ensure uvicorn is started using the project virtual environment: .venv\\Scripts\\uvicorn.exe app.main:app --reload")
+                detector = DummyDetector()
+
+            _pipeline_instance = VisionPipeline(
+                detector=detector,
+                camera_index=camera_cfg.index,
+                fps_target=camera_cfg.fps,
+                anonymize_faces=settings.privacy.anonymize_faces,
+                camera_width=camera_cfg.width,
+                camera_height=camera_cfg.height,
+            )
+            _pipeline_instance.start()
+        else:
+            from app.config.loader import load_settings
+            from app.detector.person_detector import YOLOPersonDetector
+            try:
+                settings = load_settings()
+                if isinstance(_pipeline_instance.detector, YOLOPersonDetector):
+                    _pipeline_instance.detector.confidence_threshold = settings.detector.confidence_threshold
+                    _pipeline_instance.detector.device = settings.detector.device
+                _pipeline_instance.anonymize_faces = settings.privacy.anonymize_faces
+            except Exception:
+                pass
+
+        return _pipeline_instance
 
 
 def set_vision_pipeline(pipeline: VisionPipeline) -> None:
     global _pipeline_instance
-    _pipeline_instance = pipeline
+    with _pipeline_lock:
+        _pipeline_instance = pipeline
 
 
 @router.get("/video_feed")
@@ -183,4 +199,97 @@ def export_heatmap(window: str = "5m", include_zones: bool = True):
         media_type="image/png",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _cleanup_imported_video_file() -> None:
+    global _imported_video_path
+    if _imported_video_path is not None:
+        with contextlib.suppress(Exception):
+            _imported_video_path.unlink(missing_ok=True)
+        _imported_video_path = None
+
+
+@router.post("/video/import")
+async def import_video(request: Request):
+    """Upload an MP4 file as raw stream and switch VisionPipeline to play it."""
+    global _imported_video_path
+    raw_name = request.headers.get("X-Filename", "imported.mp4")
+    safe_name = Path(raw_name).name or "imported.mp4"
+    if not safe_name.lower().endswith(".mp4"):
+        raise HTTPException(status_code=400, detail="Only .mp4 video files are supported.")
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    target_path = UPLOAD_DIR / f"imported_{int(time.time() * 1000)}.mp4"
+
+    total_bytes = 0
+    with open(target_path, "wb") as out_file:
+        async for chunk in request.stream():
+            if chunk:
+                out_file.write(chunk)
+                total_bytes += len(chunk)
+
+    if total_bytes == 0:
+        with contextlib.suppress(Exception):
+            target_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
+
+    pipeline = get_vision_pipeline()
+    try:
+        status = pipeline.set_video_source(str(target_path), filename=safe_name)
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            target_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"Could not open MP4 video: {exc}")
+
+    # Clean up any previously imported file after switching away from it
+    if _imported_video_path is not None and _imported_video_path != target_path:
+        with contextlib.suppress(Exception):
+            _imported_video_path.unlink(missing_ok=True)
+    _imported_video_path = target_path
+
+    return {"status": "ok", **status}
+
+
+@router.post("/video/control")
+def control_video(req: VideoControlRequest):
+    """Control imported MP4 playback: play, pause, toggle, stop, seek, skip."""
+    pipeline = get_vision_pipeline()
+    action = req.action.lower().strip()
+
+    if action == "play":
+        status = pipeline.set_video_paused(False)
+    elif action == "pause":
+        status = pipeline.set_video_paused(True)
+    elif action == "toggle":
+        current = pipeline.get_video_playback_status()
+        status = pipeline.set_video_paused(not current.get("paused", False))
+    elif action == "stop":
+        status = pipeline.stop_video()
+    elif action == "seek":
+        if req.position_sec is None:
+            raise HTTPException(status_code=400, detail="position_sec is required for seek")
+        status = pipeline.seek_video(req.position_sec)
+    elif action == "skip":
+        delta = req.delta_sec if req.delta_sec is not None else 10.0
+        status = pipeline.skip_video(delta)
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported action: {req.action}")
+
+    return {"status": "ok", **status}
+
+
+@router.post("/video/close")
+def close_imported_video():
+    """Close the imported MP4 video and switch back to the live camera."""
+    pipeline = get_vision_pipeline()
+    status = pipeline.clear_video_source()
+    _cleanup_imported_video_file()
+    return {"status": "ok", **status}
+
+
+@router.get("/video/status")
+def get_video_status():
+    """Return current video/camera source and playback state."""
+    pipeline = get_vision_pipeline()
+    return pipeline.get_video_playback_status()
 

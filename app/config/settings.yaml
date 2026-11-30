@@ -50,23 +50,7 @@ detector:
   imgsz: 320
   model_name: yolov8n.pt
   tracker: bytetrack
-devices:
-  lamp:
-    assigned_zone: Zone 1
-    category: custom
-    empty_shutdown_timeout_sec: 10
-    enabled: true
-    name: Lamp
-    power_ramp_sec: 1.5
-    rated_wattage: 50.0
-  ss:
-    assigned_zone: 'Zone: ss'
-    category: custom
-    empty_shutdown_timeout_sec: 10
-    enabled: true
-    name: ss
-    power_ramp_sec: 1.5
-    rated_wattage: 50.0
+devices: {}
 occupancy:
   empty_timeout_sec: 300
   persistence_window_sec: 2
@@ -76,20 +60,4 @@ privacy:
 simulation:
   latency_ms: 300
   power_ramp_sec: 1.5
-spatial_zones:
-- assigned_devices:
-  - lamp
-  bbox:
-  - 0.44
-  - 0.01
-  - 0.83
-  - 0.89
-  name: Zone 1
-- assigned_devices:
-  - ss
-  bbox:
-  - 0.0
-  - 0.0
-  - 0.36
-  - 0.76
-  name: 'Zone: ss'
+spatial_zones: []
