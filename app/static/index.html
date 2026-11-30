@@ -760,9 +760,9 @@
                 <h2
                   class="text-base font-bold text-zinc-100 flex items-center gap-2.5"
                 >
-                  <span class="live-badge"><i class="fa-solid fa-circle text-[7px]"></i> LIVE</span>
-                  <i class="fa-solid fa-video text-emerald-400"></i> Live
-                  Spatial Video Feed
+                  <span id="video-source-badge" class="live-badge"><i class="fa-solid fa-circle text-[7px]"></i> LIVE</span>
+                  <i class="fa-solid fa-video text-emerald-400"></i>
+                  <span id="video-source-title">Live Spatial Video Feed</span>
                 </h2>
                 <div class="flex items-center gap-2">
                   <button
@@ -772,6 +772,21 @@
                   >
                     <i class="fa-solid fa-fire text-amber-400"></i> Heatmap OFF
                   </button>
+                  <button
+                    id="btn-import-video"
+                    onclick="triggerVideoImport()"
+                    class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 border border-sky-500/30 transition-all-300 flex items-center gap-1.5 cursor-pointer"
+                    title="Import an MP4 video to test detection, zones, and heatmap"
+                  >
+                    <i class="fa-solid fa-file-video text-sky-400"></i> Import MP4
+                  </button>
+                  <input
+                    type="file"
+                    id="input-import-video"
+                    accept="video/mp4,.mp4"
+                    class="hidden"
+                    onchange="handleVideoFileSelected(event)"
+                  />
                   <button
                     id="btn-toggle-fullscreen"
                     onclick="toggleFullscreen()"
@@ -869,6 +884,15 @@
                 />
                 <!-- Interactive Drawing Overlay Canvas -->
                 <canvas id="zone-canvas" class="canvas-overlay hidden"></canvas>
+                <!-- Close Imported Video ('X') Button (top-right, visible only in video mode) -->
+                <button
+                  id="btn-close-imported-video"
+                  onclick="closeImportedVideo()"
+                  class="hidden absolute top-3 right-3 bg-rose-600/90 hover:bg-rose-500 text-white p-2 rounded-lg border border-rose-400/60 shadow-lg cursor-pointer z-30 flex items-center justify-center w-9 h-9 transition-all-300"
+                  title="Close Video & Return to Live Camera"
+                >
+                  <i class="fa-solid fa-xmark text-base"></i>
+                </button>
                 <!-- Fullscreen Floating Overlay Control Button -->
                 <button
                   id="btn-overlay-fullscreen"
@@ -878,6 +902,66 @@
                 >
                   <i id="icon-overlay-fullscreen" class="fa-solid fa-expand text-emerald-400 text-sm"></i>
                 </button>
+              </div>
+
+              <!-- Imported MP4 Video Playback Controls (Hidden in Live Camera Mode) -->
+              <div
+                id="video-playback-controls"
+                class="hidden px-5 py-3 bg-zinc-950/95 border-t border-zinc-800/70 flex flex-col gap-2.5"
+              >
+                <div class="flex items-center gap-3">
+                  <button
+                    id="btn-video-play-pause"
+                    onclick="controlImportedVideo('toggle')"
+                    class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition-all-300 flex items-center gap-1.5 cursor-pointer shrink-0"
+                    title="Play / Pause"
+                  >
+                    <i id="icon-video-play-pause" class="fa-solid fa-pause"></i>
+                    <span id="label-video-play-pause">Pause</span>
+                  </button>
+                  <button
+                    id="btn-video-stop"
+                    onclick="controlImportedVideo('stop')"
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-all-300 flex items-center gap-1 cursor-pointer shrink-0"
+                    title="Stop & Reset to 00:00"
+                  >
+                    <i class="fa-solid fa-stop text-rose-400"></i> Stop
+                  </button>
+                  <button
+                    onclick="controlImportedVideo('skip', { delta_sec: -10 })"
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-all-300 flex items-center gap-1 cursor-pointer shrink-0"
+                    title="Skip Back 10s"
+                  >
+                    <i class="fa-solid fa-backward-step"></i> -10s
+                  </button>
+                  <button
+                    onclick="controlImportedVideo('skip', { delta_sec: 10 })"
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-all-300 flex items-center gap-1 cursor-pointer shrink-0"
+                    title="Skip Forward 10s"
+                  >
+                    +10s <i class="fa-solid fa-forward-step"></i>
+                  </button>
+
+                  <input
+                    type="range"
+                    id="video-seek-slider"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value="0"
+                    oninput="onVideoSeekInput(this.value)"
+                    onchange="onVideoSeekCommit(this.value)"
+                    class="flex-1 accent-sky-400 cursor-pointer"
+                  />
+
+                  <span id="video-time-display" class="text-xs font-mono text-zinc-300 whitespace-nowrap shrink-0">
+                    00:00 / 00:00
+                  </span>
+                </div>
+                <div class="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span id="video-filename-display" class="truncate max-w-md"></span>
+                  <span class="text-sky-400/90">Detection, spatial zones &amp; heatmap active on imported video</span>
+                </div>
               </div>
             </div>
 
@@ -1861,6 +1945,174 @@
       function exportHeatmapSnapshot() {
         window.open(`/api/heatmap/export?window=${heatmapWindow}`, "_blank");
       }
+
+      // ======================================================================
+      // Imported MP4 Video Source & Playback Controls
+      // ======================================================================
+      let isVideoSeeking = false;
+
+      function formatVideoTime(totalSec) {
+        const s = Math.max(0, Math.floor(totalSec || 0));
+        const mins = Math.floor(s / 60);
+        const secs = s % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      function triggerVideoImport() {
+        const input = document.getElementById("input-import-video");
+        if (input) {
+          input.value = "";
+          input.click();
+        }
+      }
+
+      async function handleVideoFileSelected(event) {
+        const file = event?.target?.files?.[0];
+        if (!file) return;
+
+        const btn = document.getElementById("btn-import-video");
+        const prevHtml = btn ? btn.innerHTML : "";
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sky-400"></i> Loading...`;
+        }
+
+        try {
+          const res = await fetch("/api/video/import", {
+            method: "POST",
+            headers: { "X-Filename": file.name },
+            body: file,
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            alert(data.detail || "Failed to import MP4 video.");
+            return;
+          }
+          syncVideoPlaybackUI(data);
+          updateHeatmapStream();
+        } catch (err) {
+          console.error("Video import failed:", err);
+          alert("Failed to upload MP4 video.");
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = prevHtml;
+          }
+        }
+      }
+
+      async function controlImportedVideo(action, extra = {}) {
+        try {
+          const res = await fetch("/api/video/control", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action, ...extra }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            syncVideoPlaybackUI(data);
+          }
+        } catch (err) {
+          console.error("Video control failed:", err);
+        }
+      }
+
+      function onVideoSeekInput(val) {
+        isVideoSeeking = true;
+        const slider = document.getElementById("video-seek-slider");
+        const timeEl = document.getElementById("video-time-display");
+        if (slider && timeEl) {
+          timeEl.textContent = `${formatVideoTime(parseFloat(val))} / ${formatVideoTime(parseFloat(slider.max))}`;
+        }
+      }
+
+      async function onVideoSeekCommit(val) {
+        isVideoSeeking = false;
+        await controlImportedVideo("seek", { position_sec: parseFloat(val) });
+      }
+
+      async function closeImportedVideo() {
+        try {
+          const res = await fetch("/api/video/close", { method: "POST" });
+          if (res.ok) {
+            const data = await res.json();
+            syncVideoPlaybackUI(data);
+            updateHeatmapStream();
+          }
+        } catch (err) {
+          console.error("Failed to close imported video:", err);
+        }
+      }
+
+      function syncVideoPlaybackUI(playback) {
+        if (!playback) return;
+        const isVideo = playback.mode === "video";
+
+        const controls = document.getElementById("video-playback-controls");
+        const closeBtn = document.getElementById("btn-close-imported-video");
+        const fsBtn = document.getElementById("btn-overlay-fullscreen");
+        const badge = document.getElementById("video-source-badge");
+        const title = document.getElementById("video-source-title");
+
+        if (controls) controls.classList.toggle("hidden", !isVideo);
+        if (closeBtn) closeBtn.classList.toggle("hidden", !isVideo);
+
+        if (fsBtn) {
+          fsBtn.classList.toggle("right-14", isVideo);
+          fsBtn.classList.toggle("right-3", !isVideo);
+        }
+
+        if (badge) {
+          badge.innerHTML = isVideo
+            ? `<i class="fa-solid fa-film text-[9px]"></i> MP4 VIDEO`
+            : `<i class="fa-solid fa-circle text-[7px]"></i> LIVE`;
+        }
+        if (title) {
+          title.textContent = isVideo
+            ? `Imported Video: ${playback.filename || "video.mp4"}`
+            : "Live Spatial Video Feed";
+        }
+
+        if (!isVideo) return;
+
+        const playPauseIcon = document.getElementById("icon-video-play-pause");
+        const playPauseLabel = document.getElementById("label-video-play-pause");
+        if (playPauseIcon && playPauseLabel) {
+          if (playback.paused) {
+            playPauseIcon.className = "fa-solid fa-play";
+            playPauseLabel.textContent = "Play";
+          } else {
+            playPauseIcon.className = "fa-solid fa-pause";
+            playPauseLabel.textContent = "Pause";
+          }
+        }
+
+        const filenameEl = document.getElementById("video-filename-display");
+        if (filenameEl) {
+          filenameEl.textContent = playback.filename ? `File: ${playback.filename}` : "";
+        }
+
+        const slider = document.getElementById("video-seek-slider");
+        const timeEl = document.getElementById("video-time-display");
+        const duration = playback.duration_sec || 0;
+        const current = playback.current_sec || 0;
+
+        if (!isVideoSeeking && slider) {
+          slider.max = duration > 0 ? duration : 100;
+          slider.value = Math.min(current, parseFloat(slider.max));
+        }
+        if (!isVideoSeeking && timeEl) {
+          timeEl.textContent = `${formatVideoTime(current)} / ${formatVideoTime(duration)}`;
+        }
+      }
+
+      window.triggerVideoImport = triggerVideoImport;
+      window.handleVideoFileSelected = handleVideoFileSelected;
+      window.controlImportedVideo = controlImportedVideo;
+      window.onVideoSeekInput = onVideoSeekInput;
+      window.onVideoSeekCommit = onVideoSeekCommit;
+      window.closeImportedVideo = closeImportedVideo;
+      window.syncVideoPlaybackUI = syncVideoPlaybackUI;
 
       async function fetchHeatmapStats() {
         if (!isHeatmapActive) return;

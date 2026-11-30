@@ -100,6 +100,10 @@ function updateDashboard(data) {
   if (data.event_logs) {
     updateEventLogs(data.event_logs);
   }
+
+  if (data.video_playback && window.syncVideoPlaybackUI) {
+    window.syncVideoPlaybackUI(data.video_playback);
+  }
 }
 
 function updateEventLogs(logs) {

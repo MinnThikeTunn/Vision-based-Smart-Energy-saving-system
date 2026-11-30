@@ -199,6 +199,11 @@ def build_telemetry_payload(pipeline: VisionPipeline | None = None) -> Dict[str,
         "energy_metrics": energy_metrics,
         "forecast": forecast,
         "event_logs": _device_controller.get_event_logs(limit=20),
+        "video_playback": (
+            pipeline.get_video_playback_status()
+            if pipeline is not None and hasattr(pipeline, "get_video_playback_status")
+            else {"mode": "camera"}
+        ),
     }
 
 
