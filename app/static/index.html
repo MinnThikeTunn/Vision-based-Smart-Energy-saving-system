@@ -12,8 +12,8 @@
       rel="stylesheet"
     />
     <!-- Soft Roast design system -->
-    <link rel="stylesheet" href="/static/css/tokens.css?v=roast1" />
-    <link rel="stylesheet" href="/static/css/main.css?v=roast1" />
+    <link rel="stylesheet" href="/static/css/tokens.css?v=video2" />
+    <link rel="stylesheet" href="/static/css/main.css?v=video2" />
     <!-- FontAwesome, Tailwind & Chart.js -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link
@@ -221,12 +221,15 @@
               <div
                 class="stage-toolbar flex justify-between items-center flex-wrap gap-3"
               >
-                <h2
-                  class="text-base font-bold text-zinc-100 flex items-center gap-2.5"
-                >
+                <h2 class="video-source-heading">
                   <span id="video-source-badge" class="live-badge"><i class="fa-solid fa-circle text-[7px]"></i> LIVE</span>
-                  <i class="fa-solid fa-video text-emerald-400"></i>
-                  <span id="video-source-title">Live Spatial Video Feed</span>
+                  <span class="video-source-stack">
+                    <span class="video-source-title-row">
+                      <i id="video-source-icon" class="fa-solid fa-video" aria-hidden="true"></i>
+                      <span id="video-source-title" class="video-source-title">Live Spatial Video Feed</span>
+                    </span>
+                    <span id="video-source-subtitle" class="video-source-subtitle">Real-time camera stream</span>
+                  </span>
                 </h2>
                 <div class="flex items-center gap-2 flex-wrap">
                   <button
@@ -417,6 +420,7 @@
                     max="100"
                     step="0.1"
                     value="0"
+                    aria-label="Video progress"
                     oninput="onVideoSeekInput(this.value)"
                     onchange="onVideoSeekCommit(this.value)"
                     class="neu-range flex-1"
@@ -427,7 +431,7 @@
                   </span>
                 </div>
                 <div class="flex items-center justify-between gap-3 text-[11px] text-zinc-400 flex-wrap">
-                  <span id="video-filename-display" class="truncate max-w-md"></span>
+                  <span id="video-file-meta" class="truncate max-w-md font-mono"></span>
                   <span>Detection, spatial zones &amp; heatmap active on imported video</span>
                 </div>
               </div>
@@ -449,7 +453,7 @@
                 >
                   0
                 </div>
-                <div class="text-[10px] text-zinc-500 mt-1 font-medium">
+                <div class="text-[11px] text-zinc-500 mt-1 font-medium">
                   YOLO Person Count
                 </div>
               </div>
@@ -467,7 +471,7 @@
                 >
                   Empty
                 </div>
-                <div class="text-[10px] text-zinc-500 mt-1 font-medium">
+                <div class="text-[11px] text-zinc-500 mt-1 font-medium">
                   Occupancy State
                 </div>
               </div>
@@ -485,7 +489,7 @@
                 >
                   0s
                 </div>
-                <div class="text-[10px] text-zinc-500 mt-1 font-medium">
+                <div class="text-[11px] text-zinc-500 mt-1 font-medium">
                   Elapsed Zero Count
                 </div>
               </div>
@@ -504,7 +508,7 @@
                   5s
                 </div>
                 <div
-                  class="mt-2 pt-2 border-t border-zinc-800/80 space-y-0.5 text-[10px] text-zinc-400"
+                  class="mt-2 pt-2 border-t border-zinc-800/80 space-y-0.5 text-[11px] text-zinc-400"
                 >
                   <div class="flex justify-between">
                     <span>Light:</span
@@ -580,7 +584,7 @@
                     <span class="label">Next auto-off</span>
                     <span class="value" id="presence-dial-countdown">—</span>
                   </div>
-                  <p class="text-[10px] text-zinc-500 leading-relaxed">
+                  <p class="text-[11px] text-zinc-500 leading-relaxed">
                     The ring fills as mapped zones become active. State is always
                     shown with an icon and label, never colour alone.
                   </p>
@@ -598,7 +602,7 @@
                 </h2>
                 <button
                   onclick="resetToDefaultDevices()"
-                  class="neu-btn neu-btn--ghost reset-defaults-btn text-[10px] px-2.5 py-1.5"
+                  class="neu-btn neu-btn--ghost reset-defaults-btn text-[11px] px-3 py-2"
                 >
                   Reset Defaults
                 </button>
@@ -641,14 +645,14 @@
                         <div class="text-xs font-bold text-zinc-200">
                           Create Custom Device
                         </div>
-                        <div class="text-[10px] text-zinc-500">
+                        <div class="text-[11px] text-zinc-500">
                           Define name, wattage, timeout & power ramp.
                         </div>
                       </div>
                     </div>
                     <button
                       onclick="openDeviceModal()"
-                      class="px-3.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold rounded-xl transition-all-300 flex items-center gap-1.5"
+                      class="px-3.5 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold rounded-xl transition-all-300 flex items-center gap-1.5"
                     >
                       <i class="fa-solid fa-plus text-xs"></i> Add Device
                     </button>
@@ -668,14 +672,14 @@
                         <div class="text-xs font-bold text-zinc-200">
                           Assign Spatial Zone
                         </div>
-                        <div class="text-[10px] text-zinc-500">
+                        <div class="text-[11px] text-zinc-500">
                           Draw bounding-box zone on live camera stream.
                         </div>
                       </div>
                     </div>
                     <button
                       onclick="startZoneDrawing()"
-                      class="px-3.5 py-1.5 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold rounded-xl transition-all-300 flex items-center gap-1.5"
+                      class="px-3.5 py-2 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold rounded-xl transition-all-300 flex items-center gap-1.5"
                     >
                       <i class="fa-solid fa-draw-polygon text-xs"></i> Draw Zone
                     </button>
@@ -721,7 +725,7 @@
             >
               0.0 W
             </div>
-            <div class="text-[10px] text-zinc-500 mt-1">
+            <div class="text-[11px] text-zinc-500 mt-1">
               Baseline: <span id="stat-baseline-power">1305 W</span>
             </div>
           </div>
@@ -737,7 +741,7 @@
             >
               0.0000 kWh
             </div>
-            <div class="text-[10px] text-zinc-500 mt-1">
+            <div class="text-[11px] text-zinc-500 mt-1">
               CO2 Prevented: <span id="stat-saved-co2">0.00 kg</span>
             </div>
           </div>
@@ -745,16 +749,16 @@
             <div
               class="text-[11px] text-zinc-400 font-semibold uppercase tracking-[0.14em] analytics-label"
             >
-              Financial Saved ($)
+              Financial Saved (MMK)
             </div>
             <div
               id="stat-saved-cost"
               class="text-2xl font-black-heading text-teal-300 mt-1 analytics-value"
             >
-              $0.0000
+              0 MMK
             </div>
-            <div class="text-[10px] text-zinc-500 mt-1">
-              Tariff Rate: <span id="stat-tariff-rate" class="text-zinc-400 font-mono">$0.15 / kWh</span>
+            <div class="text-[11px] text-zinc-500 mt-1">
+              Tariff Rate: <span id="stat-tariff-rate" class="text-zinc-400 font-mono">300 MMK / kWh</span>
             </div>
           </div>
           <div class="gradient-border analytics-tile p-5 rounded-2xl transition-all-300 hover-scale">
@@ -769,7 +773,7 @@
             >
               0.0%
             </div>
-            <div class="text-[10px] text-zinc-500 mt-1">
+            <div class="text-[11px] text-zinc-500 mt-1">
               AI Forecast:
               <span id="stat-forecast" class="text-amber-300">Normal</span>
             </div>
@@ -845,7 +849,7 @@
                 <span class="label">Arrival forecast</span>
                 <span class="value" id="energy-dial-forecast">0%</span>
               </div>
-              <p class="text-[10px] text-zinc-500 leading-relaxed">
+              <p class="text-[11px] text-zinc-500 leading-relaxed">
                 Forest ring shows efficiency. The inner caramel ring shows the
                 predicted arrival probability for the next hour.
               </p>
@@ -1057,7 +1061,7 @@
                       >
                         Facilities Summary Report (CSV)
                       </div>
-                      <div class="text-[10px] text-zinc-500">
+                      <div class="text-[11px] text-zinc-500">
                         Download weekly energy savings, power draw & KPIs
                       </div>
                     </div>
@@ -1082,7 +1086,7 @@
                       >
                         IoT Hardware Handoff Report (PDF)
                       </div>
-                      <div class="text-[10px] text-zinc-500">
+                      <div class="text-[11px] text-zinc-500">
                         API payload schemas, ESP32 pinouts, relay specs & safety rules
                       </div>
                     </div>
@@ -1109,7 +1113,7 @@
                       >
                         Prometheus OpenMetrics Endpoint
                       </div>
-                      <div class="text-[10px] text-zinc-500">
+                      <div class="text-[11px] text-zinc-500">
                         Scrape live vision FPS, power draw & occupant gauges
                       </div>
                     </div>
@@ -1154,7 +1158,7 @@
                 </div>
                 <p
                   id="forecast-reason"
-                  class="text-[10px] text-zinc-500 leading-relaxed pt-1"
+                  class="text-[11px] text-zinc-500 leading-relaxed pt-1"
                 >
                   High probability of occupant arrival detected for peak morning
                   usage window.
@@ -1224,17 +1228,17 @@
             <div id="weekly-modal-saved-kwh" class="text-xl font-black text-emerald-400">
               0.00 kWh
             </div>
-            <div class="text-[10px] text-zinc-500">Over last 7 days</div>
+            <div class="text-[11px] text-zinc-500">Over last 7 days</div>
           </div>
 
           <div class="p-4 bg-zinc-950/60 rounded-2xl border border-zinc-800/80 space-y-1">
             <div class="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-              <i class="fa-solid fa-dollar-sign text-emerald-400"></i> Total Cost Saved
+              <i class="fa-solid fa-coins text-emerald-400"></i> Total Cost Saved
             </div>
             <div id="weekly-modal-saved-cost" class="text-xl font-black text-emerald-400">
-              $0.00
+              0 MMK
             </div>
-            <div class="text-[10px] text-zinc-500">Estimated financial ROI</div>
+            <div class="text-[11px] text-zinc-500">Estimated financial ROI</div>
           </div>
 
           <div class="p-4 bg-zinc-950/60 rounded-2xl border border-zinc-800/80 space-y-1">
@@ -1244,7 +1248,7 @@
             <div id="weekly-modal-efficiency" class="text-xl font-black text-sky-400">
               0.0%
             </div>
-            <div class="text-[10px] text-zinc-500">Average weekly reduction</div>
+            <div class="text-[11px] text-zinc-500">Average weekly reduction</div>
           </div>
         </div>
 
@@ -1493,13 +1497,17 @@
         else backdrop.classList.add("hidden");
       }
 
-      function updateHeatmapStream() {
+      function updateHeatmapStream(forceReconnect = false) {
         const videoStream = document.getElementById("video-stream");
         if (!videoStream) return;
-        if (isHeatmapActive) {
-          videoStream.src = `/api/video_feed?heatmap=true&window=${heatmapWindow}&alpha=${heatmapAlpha}`;
+        const baseUrl = isHeatmapActive
+          ? `/api/video_feed?heatmap=true&window=${heatmapWindow}&alpha=${heatmapAlpha}`
+          : "/api/video_feed";
+        if (forceReconnect) {
+          const sep = baseUrl.includes("?") ? "&" : "?";
+          videoStream.src = `${baseUrl}${sep}t=${Date.now()}`;
         } else {
-          videoStream.src = "/api/video_feed";
+          videoStream.src = baseUrl;
         }
         fetchHeatmapStats();
       }
@@ -1547,11 +1555,44 @@
       // ======================================================================
       let isVideoSeeking = false;
 
+      const videoPlaybackState = {
+        mode: "camera",
+        paused: true,
+        current: 0,
+        duration: 0,
+        receivedAt: 0,
+        lastSecond: -1,
+      };
+
       function formatVideoTime(totalSec) {
         const s = Math.max(0, Math.floor(totalSec || 0));
-        const mins = Math.floor(s / 60);
+        const hrs = Math.floor(s / 3600);
+        const mins = Math.floor((s % 3600) / 60);
         const secs = s % 60;
+        if (hrs > 0) {
+          return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+        }
         return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      // Paints the filled portion of a .neu-range track (value -> --range-fill).
+      function paintRangeFill(input) {
+        if (!input) return;
+        const min = parseFloat(input.min) || 0;
+        const max = parseFloat(input.max) || 0;
+        const value = parseFloat(input.value) || 0;
+        const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
+        input.style.setProperty(
+          "--range-fill",
+          `${Math.max(0, Math.min(100, pct)).toFixed(2)}%`,
+        );
+      }
+
+      function initRangeFills() {
+        document.querySelectorAll('input[type="range"]').forEach((input) => {
+          paintRangeFill(input);
+          input.addEventListener("input", () => paintRangeFill(input));
+        });
       }
 
       function triggerVideoImport() {
@@ -1585,7 +1626,7 @@
             return;
           }
           syncVideoPlaybackUI(data);
-          updateHeatmapStream();
+          updateHeatmapStream(true);
         } catch (err) {
           console.error("Video import failed:", err);
           alert("Failed to upload MP4 video.");
@@ -1618,37 +1659,79 @@
         const slider = document.getElementById("video-seek-slider");
         const timeEl = document.getElementById("video-time-display");
         if (slider && timeEl) {
+          paintRangeFill(slider);
           timeEl.textContent = `${formatVideoTime(parseFloat(val))} / ${formatVideoTime(parseFloat(slider.max))}`;
         }
       }
 
       async function onVideoSeekCommit(val) {
+        const position = parseFloat(val) || 0;
+        videoPlaybackState.current = position;
+        videoPlaybackState.receivedAt = performance.now();
+        videoPlaybackState.lastSecond = -1;
         isVideoSeeking = false;
-        await controlImportedVideo("seek", { position_sec: parseFloat(val) });
+        await controlImportedVideo("seek", { position_sec: position });
       }
 
       async function closeImportedVideo() {
+        const closeBtn = document.getElementById("btn-close-imported-video");
+        const videoStream = document.getElementById("video-stream");
+        const prevHtml = closeBtn ? closeBtn.innerHTML : "";
+        if (closeBtn) {
+          closeBtn.disabled = true;
+          closeBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sm" aria-hidden="true"></i>`;
+        }
+        if (videoStream) {
+          videoStream.style.transition = "opacity 180ms ease";
+          videoStream.style.opacity = "0.35";
+        }
         try {
           const res = await fetch("/api/video/close", { method: "POST" });
           if (res.ok) {
             const data = await res.json();
             syncVideoPlaybackUI(data);
-            updateHeatmapStream();
+            if (videoStream) {
+              const restore = () => {
+                videoStream.style.opacity = "1";
+              };
+              videoStream.addEventListener("load", restore, { once: true });
+              setTimeout(restore, 600);
+            }
+            updateHeatmapStream(true);
+          } else if (videoStream) {
+            videoStream.style.opacity = "1";
           }
         } catch (err) {
           console.error("Failed to close imported video:", err);
+          if (videoStream) videoStream.style.opacity = "1";
+        } finally {
+          if (closeBtn) {
+            closeBtn.disabled = false;
+            closeBtn.innerHTML = prevHtml;
+          }
         }
       }
 
       function syncVideoPlaybackUI(playback) {
         if (!playback) return;
         const isVideo = playback.mode === "video";
+        const duration = Number(playback.duration_sec) || 0;
+        const current = Number(playback.current_sec) || 0;
+
+        videoPlaybackState.mode = isVideo ? "video" : "camera";
+        videoPlaybackState.paused = !isVideo || !!playback.paused;
+        videoPlaybackState.current = current;
+        videoPlaybackState.duration = duration;
+        videoPlaybackState.receivedAt = performance.now();
+        videoPlaybackState.lastSecond = -1;
 
         const controls = document.getElementById("video-playback-controls");
         const closeBtn = document.getElementById("btn-close-imported-video");
         const fsBtn = document.getElementById("btn-overlay-fullscreen");
         const badge = document.getElementById("video-source-badge");
         const title = document.getElementById("video-source-title");
+        const subtitle = document.getElementById("video-source-subtitle");
+        const sourceIcon = document.getElementById("video-source-icon");
 
         if (controls) controls.classList.toggle("hidden", !isVideo);
         if (closeBtn) closeBtn.classList.toggle("hidden", !isVideo);
@@ -1660,13 +1743,21 @@
 
         if (badge) {
           badge.innerHTML = isVideo
-            ? `<i class="fa-solid fa-film text-[9px]"></i> MP4 VIDEO`
-            : `<i class="fa-solid fa-circle text-[7px]"></i> LIVE`;
+            ? `<i class="fa-solid fa-film text-[9px]" aria-hidden="true"></i> MP4`
+            : `<i class="fa-solid fa-circle text-[7px]" aria-hidden="true"></i> LIVE`;
         }
         if (title) {
-          title.textContent = isVideo
-            ? `Imported Video: ${playback.filename || "video.mp4"}`
-            : "Live Spatial Video Feed";
+          title.textContent = isVideo ? "Imported video" : "Live Spatial Video Feed";
+        }
+        if (sourceIcon) {
+          sourceIcon.className = isVideo
+            ? "fa-solid fa-film video-source-icon"
+            : "fa-solid fa-video video-source-icon";
+        }
+        if (subtitle) {
+          const filename = playback.filename || "video.mp4";
+          subtitle.textContent = isVideo ? filename : "Real-time camera stream";
+          subtitle.title = isVideo ? filename : "";
         }
 
         if (!isVideo) return;
@@ -1683,23 +1774,52 @@
           }
         }
 
-        const filenameEl = document.getElementById("video-filename-display");
-        if (filenameEl) {
-          filenameEl.textContent = playback.filename ? `File: ${playback.filename}` : "";
+        const metaEl = document.getElementById("video-file-meta");
+        if (metaEl) {
+          const fps = Number(playback.fps) || 0;
+          const frames = Number(playback.total_frames) || 0;
+          const parts = [];
+          if (fps > 0) parts.push(`${Number.isInteger(fps) ? fps : fps.toFixed(1)} fps`);
+          if (frames > 0) parts.push(`${frames} frames`);
+          metaEl.textContent = parts.join(" · ");
         }
 
         const slider = document.getElementById("video-seek-slider");
         const timeEl = document.getElementById("video-time-display");
-        const duration = playback.duration_sec || 0;
-        const current = playback.current_sec || 0;
 
         if (!isVideoSeeking && slider) {
           slider.max = duration > 0 ? duration : 100;
           slider.value = Math.min(current, parseFloat(slider.max));
+          paintRangeFill(slider);
         }
         if (!isVideoSeeking && timeEl) {
           timeEl.textContent = `${formatVideoTime(current)} / ${formatVideoTime(duration)}`;
         }
+      }
+
+      // Interpolates the seek bar between 5 Hz telemetry frames so it visibly runs.
+      function animateVideoProgress() {
+        const st = videoPlaybackState;
+        if (st.mode === "video" && !st.paused && !isVideoSeeking && st.duration > 0) {
+          const elapsed = Math.max(0, (performance.now() - st.receivedAt) / 1000);
+          const current = Math.min(st.duration, st.current + elapsed);
+          const slider = document.getElementById("video-seek-slider");
+          if (slider) {
+            if (Math.abs((parseFloat(slider.value) || 0) - current) > 0.02) {
+              slider.value = current;
+            }
+            paintRangeFill(slider);
+          }
+          const whole = Math.floor(current);
+          if (whole !== st.lastSecond) {
+            st.lastSecond = whole;
+            const timeEl = document.getElementById("video-time-display");
+            if (timeEl) {
+              timeEl.textContent = `${formatVideoTime(current)} / ${formatVideoTime(st.duration)}`;
+            }
+          }
+        }
+        requestAnimationFrame(animateVideoProgress);
       }
 
       window.triggerVideoImport = triggerVideoImport;
@@ -1709,6 +1829,9 @@
       window.onVideoSeekCommit = onVideoSeekCommit;
       window.closeImportedVideo = closeImportedVideo;
       window.syncVideoPlaybackUI = syncVideoPlaybackUI;
+
+      requestAnimationFrame(animateVideoProgress);
+      initRangeFills();
 
       async function fetchHeatmapStats() {
         if (!isHeatmapActive) return;

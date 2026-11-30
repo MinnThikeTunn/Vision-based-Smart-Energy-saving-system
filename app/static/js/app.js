@@ -213,15 +213,25 @@ function updateEnergyMetrics(m) {
     const scheduleStatus = m.schedule_active === false ? " (Off-Schedule)" : "";
     basePwr.textContent = `${rated.toFixed(0)} W${scheduleStatus}`;
   }
+function formatMMK(amount) {
+  const num = Number(amount) || 0;
+  if (Math.abs(num) < 100 && num !== 0) {
+    return `${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MMK`;
+  }
+  return `${Math.round(num).toLocaleString("en-US")} MMK`;
+}
+
   if (savedKwh && m.saved_kwh !== undefined) savedKwh.textContent = `${m.saved_kwh.toFixed(4)} kWh`;
   if (savedCo2 && m.saved_co2_kg !== undefined) savedCo2.textContent = `${m.saved_co2_kg.toFixed(2)} kg`;
-  if (savedCost && m.saved_cost_usd !== undefined) savedCost.textContent = `$${m.saved_cost_usd.toFixed(2)}`;
+  if (savedCost && (m.saved_cost_mmk !== undefined || m.saved_cost_usd !== undefined)) {
+    savedCost.textContent = formatMMK(m.saved_cost_mmk ?? m.saved_cost_usd ?? 0);
+  }
   if (effPct && m.energy_efficiency_pct !== undefined) effPct.textContent = `${m.energy_efficiency_pct.toFixed(1)}%`;
 
   const tariffEl = document.getElementById("stat-tariff-rate");
   if (tariffEl && m.tariff_rate_kwh !== undefined) {
     const tierText = m.tariff_tier && m.tariff_tier !== "FLAT" ? ` (${m.tariff_tier})` : "";
-    tariffEl.textContent = `$${m.tariff_rate_kwh.toFixed(2)} / kWh${tierText}`;
+    tariffEl.textContent = `${Math.round(m.tariff_rate_kwh).toLocaleString("en-US")} MMK / kWh${tierText}`;
   }
 
   // Update schedule mask status indicator in insights panel
@@ -357,7 +367,7 @@ async function toggleWeeklyModal(show = true) {
 
     // Calculate aggregate totals and averages across the 7-day window
     const totSaved = trend.reduce((sum, d) => sum + (d.total_kwh_saved || 0), 0);
-    const totCost = trend.reduce((sum, d) => sum + (d.total_cost_saved_usd || 0), 0);
+    const totCost = trend.reduce((sum, d) => sum + (d.total_cost_saved_mmk ?? d.total_cost_saved_usd ?? 0), 0);
     const avgEff = trend.length ? (trend.reduce((sum, d) => sum + (d.savings_percentage || 0), 0) / trend.length) : 0;
 
     const savedKwhEl = document.getElementById("weekly-modal-saved-kwh");
@@ -365,7 +375,7 @@ async function toggleWeeklyModal(show = true) {
     const effEl = document.getElementById("weekly-modal-efficiency");
 
     if (savedKwhEl) savedKwhEl.textContent = `${totSaved.toFixed(2)} kWh`;
-    if (savedCostEl) savedCostEl.textContent = `$${totCost.toFixed(2)}`;
+    if (savedCostEl) savedCostEl.textContent = formatMMK(totCost);
     if (effEl) effEl.textContent = `${avgEff.toFixed(1)}%`;
 
     renderWeeklyTrendChart(trend);

@@ -78,3 +78,31 @@ def test_tou_tariff_cost_calculation_in_update():
     assert result["tariff_tier"] == "PEAK"
     assert result["tariff_rate_kwh"] == 0.30
     assert result["saved_cost_usd"] == 0.30
+
+
+def test_default_mmk_tou_tariff_tiers():
+    cfg = SystemConfiguration()
+    calc = EnergyCalculator(
+        device_wattages={"ac": 1000.0},
+        electricity_rate_kwh=cfg.analytics.electricity_rate_kwh,
+        edge_compute_watts=0.0,
+        tou_config={
+            "enabled": True,
+            "off_peak_rate_kwh": cfg.analytics.tou_tariff.off_peak_rate_kwh,
+            "tiers": [t.model_dump() for t in cfg.analytics.tou_tariff.tiers],
+        },
+    )
+    # Monday 15:00 -> PEAK (900 MMK)
+    rate_peak, tier_peak = calc.get_current_tariff(datetime.datetime(2026, 8, 17, 15, 0, 0))
+    assert tier_peak == "PEAK"
+    assert rate_peak == 900.0
+
+    # Monday 10:00 -> MID_PEAK (500 MMK)
+    rate_mid, tier_mid = calc.get_current_tariff(datetime.datetime(2026, 8, 17, 10, 0, 0))
+    assert tier_mid == "MID_PEAK"
+    assert rate_mid == 500.0
+
+    # Monday 22:00 -> OFF_PEAK (300 MMK)
+    rate_off, tier_off = calc.get_current_tariff(datetime.datetime(2026, 8, 17, 22, 0, 0))
+    assert tier_off == "OFF_PEAK"
+    assert rate_off == 300.0

@@ -43,9 +43,15 @@ def get_daily_summary(date_str: Optional[str] = None):
     """
     Returns consolidated daily energy metrics and device usage breakdown.
     """
+    from app.config.loader import load_settings
     target_date = parse_date_arg(date_str)
+    settings = load_settings()
     engine = get_analytics_engine()
-    daily_summary = engine.get_daily_summary(target_date=target_date)
+    daily_summary = engine.get_daily_summary(
+        target_date=target_date,
+        electricity_rate_kwh=settings.analytics.electricity_rate_kwh,
+        co2_per_kwh_kg=settings.analytics.co2_per_kwh_kg,
+    )
     return daily_summary
 
 
@@ -54,8 +60,13 @@ def get_weekly_trend():
     """
     Returns 7-day rolling trend summary metrics for sparkline visualization.
     """
+    from app.config.loader import load_settings
+    settings = load_settings()
     engine = get_analytics_engine()
-    weekly_summary = engine.get_weekly_summary()
+    weekly_summary = engine.get_weekly_summary(
+        electricity_rate_kwh=settings.analytics.electricity_rate_kwh,
+        co2_per_kwh_kg=settings.analytics.co2_per_kwh_kg,
+    )
     return {
         "weekly_trend": weekly_summary,
     }

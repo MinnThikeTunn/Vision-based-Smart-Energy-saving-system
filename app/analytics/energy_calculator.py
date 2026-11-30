@@ -15,7 +15,7 @@ class EnergyCalculator:
     def __init__(
         self,
         device_wattages: Dict[str, float] | None = None,
-        electricity_rate_kwh: float = 0.15,
+        electricity_rate_kwh: float = 300.0,
         co2_per_kwh_kg: float = 0.42,
         edge_compute_watts: float = 30.0,
         schedule_config: Dict[str, Any] | None = None,
@@ -37,10 +37,10 @@ class EnergyCalculator:
         }
         self.tou_config: Dict[str, Any] = tou_config or {
             "enabled": False,
-            "off_peak_rate_kwh": 0.10,
+            "off_peak_rate_kwh": 300.0,
             "tiers": [
-                {"name": "PEAK", "rate_kwh": 0.28, "start_hour": 14, "end_hour": 19, "days": [0, 1, 2, 3, 4]},
-                {"name": "MID_PEAK", "rate_kwh": 0.18, "start_hour": 8, "end_hour": 14, "days": [0, 1, 2, 3, 4]},
+                {"name": "PEAK", "rate_kwh": 900.0, "start_hour": 14, "end_hour": 19, "days": [0, 1, 2, 3, 4]},
+                {"name": "MID_PEAK", "rate_kwh": 500.0, "start_hour": 8, "end_hour": 14, "days": [0, 1, 2, 3, 4]},
             ],
         }
 
@@ -84,7 +84,7 @@ class EnergyCalculator:
             if day_of_week in days and start_h <= hour < end_h:
                 return float(tier_dict.get("rate_kwh", self.electricity_rate_kwh)), str(tier_dict.get("name", "TIER"))
 
-        off_peak_rate = float(self.tou_config.get("off_peak_rate_kwh", 0.10))
+        off_peak_rate = float(self.tou_config.get("off_peak_rate_kwh", 300.0))
         return off_peak_rate, "OFF_PEAK"
 
     def update(
@@ -148,7 +148,9 @@ class EnergyCalculator:
             "cumulative_kwh_baseline": round(self.cumulative_kwh_baseline, 4),
             "cumulative_kwh_actual": round(self.cumulative_kwh_actual, 4),
             "saved_kwh": round(saved_kwh, 4),
+            "saved_cost_mmk": round(saved_cost, 2),
             "saved_cost_usd": round(saved_cost, 4),
+            "currency": "MMK",
             "saved_co2_kg": round(saved_co2_kg, 4),
             "energy_efficiency_pct": round(efficiency_pct, 1),
             "schedule_active": is_active_schedule,

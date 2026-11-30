@@ -1,7 +1,8 @@
 analytics:
   co2_per_kwh_kg: 0.42
+  currency: MMK
   edge_compute_watts: 30.0
-  electricity_rate_kwh: 0.15
+  electricity_rate_kwh: 300.0
   schedule:
     enabled: true
     end_hour: 23
@@ -16,7 +17,7 @@ analytics:
     start_hour: 0
   tou_tariff:
     enabled: false
-    off_peak_rate_kwh: 0.1
+    off_peak_rate_kwh: 300.0
     tiers:
     - days:
       - 0
@@ -26,7 +27,7 @@ analytics:
       - 4
       end_hour: 19
       name: PEAK
-      rate_kwh: 0.28
+      rate_kwh: 900.0
       start_hour: 14
     - days:
       - 0
@@ -36,7 +37,7 @@ analytics:
       - 4
       end_hour: 14
       name: MID_PEAK
-      rate_kwh: 0.18
+      rate_kwh: 500.0
       start_hour: 8
 camera:
   fps: 30

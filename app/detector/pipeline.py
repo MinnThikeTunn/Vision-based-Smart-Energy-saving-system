@@ -61,8 +61,10 @@ class VisionPipeline:
         self.is_running: bool = False
         self._capture_thread: threading.Thread | None = None
         self._inference_thread: threading.Thread | None = None
-        self._cap: cv2.VideoCapture | None = None
+        self._camera_cap: cv2.VideoCapture | None = None
+        self._video_cap: cv2.VideoCapture | None = None
         self._source_lock = threading.Lock()
+        self._source_event = threading.Event()
 
         # Imported MP4 video playback state
         self._video_path: str | None = None
@@ -79,8 +81,8 @@ class VisionPipeline:
         self._anonymize_buf: np.ndarray | None = None
         self._out_buf: np.ndarray | None = None
 
-    def _open_camera(self) -> None:
-        """Open the webcam with low-latency settings."""
+    def _create_camera_capture(self) -> cv2.VideoCapture | None:
+        """Create and configure a low-latency webcam VideoCapture without holding locks."""
         backend = cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
         with contextlib.suppress(Exception):
             cap = cv2.VideoCapture(self.camera_index, backend)
@@ -95,13 +97,19 @@ class VisionPipeline:
             if self.camera_height:
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.camera_height)
             cap.set(cv2.CAP_PROP_FPS, self.fps_target)
-            self._cap = cap
+            return cap
+        return None
+
+    def _open_camera(self) -> None:
+        """Open the webcam with low-latency settings."""
+        self._camera_cap = self._create_camera_capture()
 
     def start(self) -> None:
         if self.is_running:
             return
 
         self.is_running = True
+        self._source_event.clear()
         if self.custom_capture_func is None:
             self._open_camera()
 
@@ -113,13 +121,27 @@ class VisionPipeline:
 
     def stop(self) -> None:
         self.is_running = False
+        self._source_event.set()
         with self._frame_cond:
             self._frame_cond.notify_all()
         with self._source_lock:
-            if self._cap is not None:
+            if self._video_cap is not None:
                 with contextlib.suppress(Exception):
-                    self._cap.release()
-                self._cap = None
+                    self._video_cap.release()
+                self._video_cap = None
+            if self._camera_cap is not None:
+                with contextlib.suppress(Exception):
+                    self._camera_cap.release()
+                self._camera_cap = None
+
+    def _downscale_if_large(self, frame: np.ndarray, max_width: int = 960) -> np.ndarray:
+        """Cap imported video frame width to reduce CPU, RAM, and MJPEG bandwidth on laptops."""
+        h, w = frame.shape[:2]
+        if w <= max_width:
+            return frame
+        scale = max_width / float(w)
+        new_h = max(2, int(round(h * scale)))
+        return cv2.resize(frame, (max_width, new_h), interpolation=cv2.INTER_AREA)
 
     def _publish_raw_frame(self, frame: np.ndarray) -> None:
         """Copy frame into static raw buffer and wake inference/MJPEG consumers."""
@@ -132,7 +154,7 @@ class VisionPipeline:
             self._frame_cond.notify_all()
 
     def set_video_source(self, video_path: str, filename: str | None = None) -> dict:
-        """Switch capture source from live camera to an imported MP4 video file."""
+        """Switch capture source from live camera to an imported MP4 video file (keeping camera warm)."""
         from pathlib import Path
 
         cap = cv2.VideoCapture(str(video_path))
@@ -146,54 +168,82 @@ class VisionPipeline:
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
 
         ret, first_frame = cap.read()
+        old_video_cap = None
         with self._source_lock:
-            if self._cap is not None:
-                with contextlib.suppress(Exception):
-                    self._cap.release()
-            self._cap = cap
+            old_video_cap = self._video_cap
+            self._video_cap = cap
             self._video_path = str(video_path)
             self._video_filename = filename or Path(video_path).name
             self._video_paused = False
             self._video_fps = fps
             self._video_total_frames = max(0, total_frames)
             self._video_current_frame = 1 if ret else 0
+        self._source_event.set()
+
+        if old_video_cap is not None:
+            with contextlib.suppress(Exception):
+                old_video_cap.release()
 
         self.reset_heatmap_accumulator(window="all")
         if ret and first_frame is not None and first_frame.size > 0:
-            self._publish_raw_frame(first_frame)
+            self._publish_raw_frame(self._downscale_if_large(first_frame))
 
         return self.get_video_playback_status()
 
     def clear_video_source(self) -> dict:
-        """Stop MP4 playback and switch back to the live camera."""
+        """Stop MP4 playback and switch immediately back to the warm live camera."""
+        old_video_cap = None
+        cam_cap = None
         with self._source_lock:
-            if self._cap is not None:
-                with contextlib.suppress(Exception):
-                    self._cap.release()
-                self._cap = None
+            old_video_cap = self._video_cap
+            self._video_cap = None
             self._video_path = None
             self._video_filename = None
             self._video_paused = False
             self._video_fps = 30.0
             self._video_total_frames = 0
             self._video_current_frame = 0
-            if self.custom_capture_func is None:
-                self._open_camera()
+            cam_cap = self._camera_cap
+
+        if old_video_cap is not None:
+            with contextlib.suppress(Exception):
+                old_video_cap.release()
+
+        # Clear stale MP4 frame & detections so they never bleed into live camera mode
+        with self._lock:
+            self._raw_frame = None
+            self._processed_frame = None
+            self._boxes = []
+            self._occupant_count = 0
+            self._active_zones = []
+        with self._frame_cond:
+            self._frame_cond.notify_all()
 
         self.reset_heatmap_accumulator(window="all")
+
+        # Flush stale buffered frame from warm camera handle if already open; otherwise
+        # wake _capture_loop to open it asynchronously without blocking this request.
+        if self.custom_capture_func is None and cam_cap is not None and cam_cap.isOpened():
+            with contextlib.suppress(Exception):
+                cam_cap.grab()
+                ret, frm = cam_cap.read()
+                if ret and frm is not None and frm.size > 0:
+                    self._publish_raw_frame(frm)
+        self._source_event.set()
+
         return self.get_video_playback_status()
 
     def _seek_frame_locked(self, target_frame: int) -> None:
         """Seek to target_frame while holding _source_lock and publish the frame."""
-        if self._cap is None or self._video_path is None:
+        if self._video_cap is None or self._video_path is None:
             return
         max_idx = max(0, self._video_total_frames - 1) if self._video_total_frames > 0 else 0
         clamped = max(0, min(target_frame, max_idx)) if self._video_total_frames > 0 else max(0, target_frame)
-        self._cap.set(cv2.CAP_PROP_POS_FRAMES, clamped)
-        ret, frame = self._cap.read()
+        self._video_cap.set(cv2.CAP_PROP_POS_FRAMES, clamped)
+        ret, frame = self._video_cap.read()
         self._video_current_frame = clamped
         if ret and frame is not None and frame.size > 0:
-            self._publish_raw_frame(frame)
+            self._publish_raw_frame(self._downscale_if_large(frame))
 
     def set_video_paused(self, paused: bool) -> dict:
         with self._source_lock:
@@ -274,42 +324,43 @@ class VisionPipeline:
                 is_video_mode = self._video_path is not None
                 is_paused = self._video_paused
                 video_fps = self._video_fps
-                cap = self._cap
+                cam_cap = self._camera_cap
 
             if is_video_mode:
                 if is_paused:
-                    time.sleep(0.05)
+                    self._source_event.wait(timeout=0.05)
+                    self._source_event.clear()
                     continue
 
                 ret = False
                 raw_frame = None
                 with self._source_lock:
-                    if self._video_path is not None and self._cap is not None and not self._video_paused:
-                        ret, raw_frame = self._cap.read()
+                    if self._video_path is not None and self._video_cap is not None and not self._video_paused:
+                        ret, raw_frame = self._video_cap.read()
                         if ret and raw_frame is not None and raw_frame.size > 0:
-                            pos = int(self._cap.get(cv2.CAP_PROP_POS_FRAMES) or 0)
+                            pos = int(self._video_cap.get(cv2.CAP_PROP_POS_FRAMES) or 0)
                             self._video_current_frame = pos if pos > 0 else (self._video_current_frame + 1)
                         else:
                             # Reached EOF: pause at last frame
                             self._video_paused = True
 
                 if ret and raw_frame is not None and raw_frame.size > 0:
-                    self._publish_raw_frame(raw_frame)
+                    self._publish_raw_frame(self._downscale_if_large(raw_frame))
                     elapsed = time.time() - start_time
-                    time.sleep(max(0.001, (1.0 / max(1.0, video_fps)) - elapsed))
+                    sleep_sec = max(0.001, (1.0 / max(1.0, video_fps)) - elapsed)
+                    self._source_event.wait(timeout=sleep_sec)
+                    self._source_event.clear()
                 else:
-                    time.sleep(0.05)
+                    self._source_event.wait(timeout=0.05)
+                    self._source_event.clear()
                 continue
 
             if self.custom_capture_func is not None:
                 frame = self.custom_capture_func()
-            elif cap is not None and cap.isOpened():
+            elif cam_cap is not None and cam_cap.isOpened():
                 try:
-                    with self._source_lock:
-                        if self._cap is not None and self._video_path is None:
-                            ret, raw_frame = self._cap.read()
-                        else:
-                            ret, raw_frame = False, None
+                    # Read outside _source_lock so mode switches never block on camera driver I/O
+                    ret, raw_frame = cam_cap.read()
                     if ret and raw_frame is not None and raw_frame.size > 0:
                         frame = raw_frame
                         consecutive_drops = 0
@@ -318,9 +369,19 @@ class VisionPipeline:
                 except Exception:
                     frame = None
 
+            # If a video was imported while camera read was in flight, skip publishing stale camera frame
+            with self._source_lock:
+                if self._video_path is not None:
+                    continue
+
             # Camera Resilience Watchdog: handle disconnects with exponential backoff & auto-reconnect
             if frame is None and self.custom_capture_func is None:
                 consecutive_drops += 1
+                if consecutive_drops <= 3 and cam_cap is not None and cam_cap.isOpened():
+                    self._source_event.wait(timeout=0.05)
+                    self._source_event.clear()
+                    continue
+
                 synthetic_frame = np.zeros((480, 640, 3), dtype=np.uint8)
                 msg = f"Camera Reconnecting (Attempt {consecutive_drops})..."
                 cv2.putText(synthetic_frame, msg, (120, 240), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (50, 180, 255), 2)
@@ -328,18 +389,24 @@ class VisionPipeline:
 
                 self._publish_raw_frame(synthetic_frame)
 
-                # Exponential backoff auto-reconnect attempt
+                # Interruptible exponential backoff auto-reconnect attempt
                 backoff = min(5.0, 0.5 * (1.4 ** min(8, consecutive_drops)))
-                time.sleep(backoff)
+                self._source_event.clear()
+                if self._source_event.wait(timeout=backoff):
+                    self._source_event.clear()
+                    continue
 
+                new_cap = self._create_camera_capture()
                 with self._source_lock:
-                    if self._video_path is not None:
+                    if not self.is_running:
+                        if new_cap is not None:
+                            with contextlib.suppress(Exception):
+                                new_cap.release()
                         continue
-                    if self._cap is not None:
+                    if self._camera_cap is not None:
                         with contextlib.suppress(Exception):
-                            self._cap.release()
-                        self._cap = None
-                    self._open_camera()
+                            self._camera_cap.release()
+                    self._camera_cap = new_cap
                 continue
 
             elif frame is None:

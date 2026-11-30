@@ -213,8 +213,7 @@ class YOLOPersonDetector(BaseDetector):
 
     def _infer_with_builtin_tracker(self, frame: np.ndarray):
         """Returns {id: [x1,y1,x2,y2,cx,cy]} using ultralytics ByteTrack/BoT-SORT."""
-        results = self.model.track(
-            frame,
+        kwargs = dict(
             persist=True,
             tracker=f"{self.tracker_name}.yaml",
             verbose=False,
@@ -222,8 +221,10 @@ class YOLOPersonDetector(BaseDetector):
             conf=self.confidence_threshold,
             imgsz=self.imgsz,
             classes=[0],
-            half=self._half,
         )
+        if self._half:
+            kwargs["quantize"] = True
+        results = self.model.track(frame, **kwargs)
         tracked = {}
         if results and results[0].boxes is not None and results[0].boxes.id is not None:
             xyxy = results[0].boxes.xyxy.cpu().numpy().astype(float)
@@ -233,15 +234,16 @@ class YOLOPersonDetector(BaseDetector):
         return tracked
 
     def _infer_with_centroid_tracker(self, frame: np.ndarray):
-        results = self.model.predict(
-            frame,
+        kwargs = dict(
             verbose=False,
             device=self.device,
             conf=self.confidence_threshold,
             imgsz=self.imgsz,
             classes=[0],
-            half=self._half,
         )
+        if self._half:
+            kwargs["quantize"] = True
+        results = self.model.predict(frame, **kwargs)
         raw_rects = []
         if len(results) > 0 and results[0].boxes is not None:
             for box in results[0].boxes:

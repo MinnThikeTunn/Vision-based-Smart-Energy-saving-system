@@ -48,7 +48,7 @@ class FacilitiesReportGenerator:
         cum_baseline_kwh = float(energy_metrics.get("cumulative_kwh_baseline", 0.0))
         cum_actual_kwh = float(energy_metrics.get("cumulative_kwh_actual", 0.0))
         saved_kwh = float(energy_metrics.get("saved_kwh", 0.0))
-        saved_cost = float(energy_metrics.get("saved_cost_usd", 0.0))
+        saved_cost = float(energy_metrics.get("saved_cost_mmk", energy_metrics.get("saved_cost_usd", 0.0)))
         saved_co2 = float(energy_metrics.get("saved_co2_kg", 0.0))
         efficiency_pct = float(energy_metrics.get("energy_efficiency_pct", 0.0))
 
@@ -56,7 +56,7 @@ class FacilitiesReportGenerator:
         writer.writerow(["Cumulative Baseline Consumption", f"{cum_baseline_kwh:.4f} kWh", "Always-ON Model", "cumulative_kwh_baseline"])
         writer.writerow(["Cumulative Actual Consumption", f"{cum_actual_kwh:.4f} kWh", "Smart Automation", "cumulative_kwh_actual"])
         writer.writerow(["Total Energy Conserved", f"{saved_kwh:.4f} kWh", "Net Reduction", "saved_kwh"])
-        writer.writerow(["Financial Cost Savings", f"${saved_cost:.2f} USD", "Net Cost Savings", "saved_cost_usd"])
+        writer.writerow(["Financial Cost Savings", f"{saved_cost:,.2f} MMK", "Net Cost Savings", "saved_cost_mmk"])
         writer.writerow(["Avoided Greenhouse Gas Emissions", f"{saved_co2:.3f} kg CO2e", "EPA Emission Factor", "saved_co2_kg"])
         writer.writerow(["Energy Efficiency Optimization Rate", f"{efficiency_pct:.1f}%", "Target: >30.0%", "energy_efficiency_pct"])
         writer.writerow([])

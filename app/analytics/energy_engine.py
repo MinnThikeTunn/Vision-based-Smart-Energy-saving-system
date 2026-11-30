@@ -90,7 +90,7 @@ class EnergyAnalyticsEngine:
         self,
         target_date: Optional[date] = None,
         logs: Optional[List[Dict[str, Any]]] = None,
-        electricity_rate_kwh: float = 0.15,
+        electricity_rate_kwh: float = 300.0,
         co2_per_kwh_kg: float = 0.42,
     ) -> Dict[str, Any]:
         d = target_date or datetime.now().date()
@@ -130,7 +130,9 @@ class EnergyAnalyticsEngine:
             "total_kwh_baseline": round(tot_baseline, 4),
             "total_kwh_saved": round(tot_saved, 4),
             "savings_percentage": round(savings_pct, 1),
+            "total_cost_saved_mmk": round(cost_saved, 2),
             "total_cost_saved_usd": round(cost_saved, 4),
+            "currency": "MMK",
             "total_co2_saved_kg": round(co2_saved, 4),
             "peak_power_watts": round(peak_power, 1),
             "peak_hour": peak_hour,
@@ -141,11 +143,17 @@ class EnergyAnalyticsEngine:
     def get_weekly_summary(
         self,
         end_date: Optional[date] = None,
+        electricity_rate_kwh: float = 300.0,
+        co2_per_kwh_kg: float = 0.42,
     ) -> List[Dict[str, Any]]:
         d_end = end_date or datetime.now().date()
         days_summary = []
         for i in range(6, -1, -1):
             day = d_end - timedelta(days=i)
-            daily = self.get_daily_summary(target_date=day)
+            daily = self.get_daily_summary(
+                target_date=day,
+                electricity_rate_kwh=electricity_rate_kwh,
+                co2_per_kwh_kg=co2_per_kwh_kg,
+            )
             days_summary.append(daily)
         return days_summary
