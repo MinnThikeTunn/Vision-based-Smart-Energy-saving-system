@@ -11,8 +11,15 @@ let isDrawing = false;
 let startX, startY, endX, endY;
 let drawnBbox = [0, 0, 1, 1];
 let currentDeviceStates = {};
+let zoneContext = { total: 0, zones: [] };
+let lastForecastPct = 0;
 
 document.addEventListener("DOMContentLoaded", () => {
+  if (window.Chart) {
+    Chart.defaults.font.family = "Manrope, sans-serif";
+    Chart.defaults.color = "#5C625E";
+  }
+
   const container = document.getElementById("device-list-container");
   if (container) {
     deviceListComponent = new DeviceListComponent(
@@ -38,21 +45,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initChart();
   bindGlobalEvents();
+  loadZoneContext();
 });
+
+function loadZoneContext(zones) {
+  if (Array.isArray(zones)) {
+    zoneContext.zones = zones;
+    zoneContext.total = zones.length;
+    return;
+  }
+  fetch("/api/config")
+    .then((res) => (res.ok ? res.json() : null))
+    .then((cfg) => {
+      if (!cfg) return;
+      zoneContext.zones = cfg.spatial_zones || [];
+      zoneContext.total = zoneContext.zones.length;
+    })
+    .catch(() => {});
+}
 
 function updateConnectionBadge(status) {
   const badge = document.getElementById("connection-badge");
   if (!badge) return;
 
-  if (status === 'CONNECTED') {
-    badge.className = "px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 flex items-center gap-2 transition-all-300 whitespace-nowrap shrink-0";
-    badge.innerHTML = `<span class="w-2 h-2 rounded-sm bg-emerald-400 animate-pulse"></span> Connected`;
-  } else if (status === 'CONNECTING') {
-    badge.className = "px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30 flex items-center gap-2 transition-all-300 whitespace-nowrap shrink-0";
-    badge.innerHTML = `<span class="w-2 h-2 rounded-sm bg-amber-400 animate-pulse"></span> Connecting to room sensor...`;
+  if (status === "CONNECTED") {
+    badge.className = "status-pill is-connected";
+    badge.innerHTML = `<span class="dot" aria-hidden="true"></span> Connected`;
+  } else if (status === "CONNECTING") {
+    badge.className = "status-pill is-connecting";
+    badge.innerHTML = `<span class="dot" aria-hidden="true"></span> Connecting to room sensor…`;
   } else {
-    badge.className = "px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/10 text-rose-300 border border-rose-500/30 flex items-center gap-2 transition-all-300 whitespace-nowrap shrink-0";
-    badge.innerHTML = `<span class="w-2 h-2 rounded-sm bg-rose-500"></span> Connection Lost — Reconnecting...`;
+    badge.className = "status-pill is-lost";
+    badge.innerHTML = `<span class="dot" aria-hidden="true"></span> Connection lost — reconnecting…`;
   }
 }
 
@@ -65,7 +89,9 @@ function updateDashboard(data) {
     const el = document.getElementById("stat-status");
     if (el) {
       el.textContent = data.occupancy_status;
-      el.className = `text-xl font-black-heading ${data.occupancy_status === 'Occupied' ? 'text-emerald-400' : 'text-amber-400'} mt-2`;
+      const occupied = String(data.occupancy_status).toLowerCase().includes("occupied");
+      el.classList.toggle("is-occupied", occupied);
+      el.classList.toggle("is-empty", !occupied);
     }
   }
   if (data.empty_duration_sec !== undefined) {
@@ -88,6 +114,7 @@ function updateDashboard(data) {
     deviceListComponent.update(data.device_states, data.device_telemetry, data.device_countdowns);
   }
 
+  updatePresenceDial(data);
 
   if (data.energy_metrics) {
     updateEnergyMetrics(data.energy_metrics);
@@ -135,30 +162,30 @@ function updateEventLogs(logs) {
     const reason = log.reason || log.details || "System Event";
     const status = log.status || "CONFIRMED";
 
-    let actionBadgeClass = "bg-zinc-800 text-zinc-300 border-zinc-700";
+    let actionBadgeClass = "event-action-chip";
     if (action === "ON" || action === "TURN_ON") {
-      actionBadgeClass = "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
+      actionBadgeClass = "event-action-chip is-on";
     } else if (action === "DIM") {
-      actionBadgeClass = "bg-amber-500/20 text-amber-400 border-amber-500/30";
+      actionBadgeClass = "event-action-chip is-dim";
     } else if (action === "OFF" || action === "TURN_OFF") {
-      actionBadgeClass = "bg-rose-500/20 text-rose-400 border-rose-500/30";
+      actionBadgeClass = "event-action-chip is-off";
     } else if (action === "CONFIG_UPDATE") {
-      actionBadgeClass = "bg-sky-500/20 text-sky-400 border-sky-500/30";
+      actionBadgeClass = "event-action-chip is-config";
     }
 
     let statusDot = "";
     if (status === "PENDING") {
-      statusDot = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1"></span>`;
+      statusDot = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1" aria-hidden="true"></span>`;
     } else if (status === "CONFIRMED") {
-      statusDot = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1"></span>`;
+      statusDot = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1" aria-hidden="true"></span>`;
     }
 
     html += `
-      <tr class="hover:bg-zinc-800/30 transition-colors">
+      <tr class="transition-colors">
         <td class="py-2.5 font-mono text-[11px] text-zinc-400">${timeStr}</td>
         <td class="py-2.5 font-semibold text-zinc-200">${deviceName}</td>
         <td class="py-2.5">
-          <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${actionBadgeClass}">
+          <span class="${actionBadgeClass}">
             ${statusDot}${action}
           </span>
         </td>
@@ -209,6 +236,8 @@ function updateEnergyMetrics(m) {
     }
   }
 
+  updateEnergyDial(m);
+
   // Periodically refresh 24-hour analytics chart every 5 seconds
   const now = Date.now();
   if (now - lastAnalyticsFetch > 5000) {
@@ -234,8 +263,8 @@ async function fetchAnalyticsData() {
       const actuals = hourly.map(h => h.kwh_actual);
       const baselines = hourly.map(h => h.kwh_baseline);
 
-      const actualColors = hourly.map(h => h.schedule_active ? 'rgba(125, 224, 187, 0.88)' : 'rgba(84, 120, 105, 0.35)');
-      const baselineColors = hourly.map(h => h.schedule_active ? 'rgba(126, 200, 240, 0.78)' : 'rgba(70, 100, 95, 0.28)');
+      const actualColors = hourly.map(h => h.schedule_active ? 'rgba(6, 51, 31, 0.9)' : 'rgba(186, 187, 199, 0.45)');
+      const baselineColors = hourly.map(h => h.schedule_active ? 'rgba(198, 150, 108, 0.6)' : 'rgba(186, 187, 199, 0.3)');
 
       powerChart.data.datasets[0].data = actuals;
       powerChart.data.datasets[0].backgroundColor = actualColors;
@@ -382,13 +411,13 @@ function renderWeeklyTrendChart(trend) {
         {
           label: 'Actual kWh',
           data: actuals,
-          borderColor: 'rgba(52, 211, 153, 1)',
-          backgroundColor: 'rgba(52, 211, 153, 0.15)',
+          borderColor: '#06331f',
+          backgroundColor: 'rgba(6, 51, 31, 0.1)',
           fill: true,
           tension: 0.35,
           borderWidth: 2.5,
-          pointBackgroundColor: '#34d399',
-          pointBorderColor: '#064e3b',
+          pointBackgroundColor: '#06331f',
+          pointBorderColor: '#f0f0f3',
           pointBorderWidth: 1.5,
           pointRadius: 4,
           pointHoverRadius: 6,
@@ -396,14 +425,14 @@ function renderWeeklyTrendChart(trend) {
         {
           label: 'Baseline kWh',
           data: baselines,
-          borderColor: 'rgba(56, 189, 248, 1)',
-          backgroundColor: 'rgba(56, 189, 248, 0.08)',
+          borderColor: '#857964',
+          backgroundColor: 'rgba(133, 121, 100, 0.06)',
           fill: true,
           tension: 0.35,
           borderWidth: 2,
           borderDash: [5, 5],
-          pointBackgroundColor: '#38bdf8',
-          pointBorderColor: '#0c4a6e',
+          pointBackgroundColor: '#857964',
+          pointBorderColor: '#f0f0f3',
           pointBorderWidth: 1.5,
           pointRadius: 4,
           pointHoverRadius: 6,
@@ -411,13 +440,13 @@ function renderWeeklyTrendChart(trend) {
         {
           label: 'Net Saved kWh',
           data: saved,
-          borderColor: 'rgba(251, 191, 36, 1)',
-          backgroundColor: 'rgba(251, 191, 36, 0.08)',
+          borderColor: '#c6966c',
+          backgroundColor: 'rgba(198, 150, 108, 0.08)',
           fill: false,
           tension: 0.35,
           borderWidth: 2,
-          pointBackgroundColor: '#fbbf24',
-          pointBorderColor: '#78350f',
+          pointBackgroundColor: '#c6966c',
+          pointBorderColor: '#f0f0f3',
           pointBorderWidth: 1.5,
           pointRadius: 4,
           pointHoverRadius: 6,
@@ -434,40 +463,52 @@ function renderWeeklyTrendChart(trend) {
       animation: { duration: 500 },
       scales: {
         x: {
-          grid: { color: 'rgba(255, 255, 255, 0.04)' },
-          ticks: { color: '#94a3b8', font: { size: 11, weight: '500' } }
+          grid: { color: 'rgba(186, 187, 199, 0.18)' },
+          ticks: { color: '#5c625e', font: { size: 11, weight: '600' } }
         },
         y: {
           beginAtZero: true,
           suggestedMax: maxVal > 0 ? maxVal * 1.15 : 0.01,
-          grid: { color: 'rgba(255, 255, 255, 0.06)' },
+          grid: { color: 'rgba(186, 187, 199, 0.24)' },
           ticks: {
-            color: '#94a3b8',
-            font: { size: 10 },
+            color: '#5c625e',
+            font: { size: 10, weight: '600' },
             callback: function(val) {
               if (val < 0.01 && val > 0) return val.toFixed(4);
               return val.toFixed(3);
             }
           },
-          title: { display: true, text: 'Energy (kWh)', color: '#74b996', font: { size: 11, weight: '600' } }
+          title: { display: true, text: 'Energy (kWh)', color: '#5c625e', font: { size: 11, weight: '700' } }
         }
       },
       plugins: {
         legend: {
           position: 'top',
           labels: {
-            color: '#e2e8f0',
-            font: { size: 11, weight: '500' },
+            color: '#1e2320',
+            font: { size: 11, weight: '700' },
             usePointStyle: true,
             pointStyle: 'circle',
-            padding: 16
+            padding: 16,
+            generateLabels: function (chart) {
+              const palette = ['#06331f', '#c6966c', '#857964'];
+              return chart.data.datasets.map((ds, i) => ({
+                text: ds.label,
+                fillStyle: palette[i % palette.length],
+                strokeStyle: palette[i % palette.length],
+                lineWidth: 0,
+                pointStyle: 'circle',
+                hidden: !chart.isDatasetVisible(i),
+                datasetIndex: i,
+              }));
+            }
           }
         },
         tooltip: {
-          backgroundColor: 'rgba(15, 23, 42, 0.92)',
-          titleColor: '#f8fafc',
-          bodyColor: '#e2e8f0',
-          borderColor: 'rgba(255, 255, 255, 0.1)',
+          backgroundColor: 'rgba(250, 250, 252, 0.98)',
+          titleColor: '#1e2320',
+          bodyColor: '#5c625e',
+          borderColor: '#dddde4',
           borderWidth: 1,
           padding: 10,
           boxPadding: 4,
@@ -502,6 +543,115 @@ function updateForecast(forecast) {
   if (reasonEl && forecast.reason) {
     reasonEl.textContent = forecast.reason;
   }
+
+  lastForecastPct = pct;
+  const dialForecast = document.getElementById("energy-dial-forecast");
+  if (dialForecast) dialForecast.textContent = `${pct}%`;
+  setDialProgress(
+    document.getElementById("energy-dial-forecast-arc"),
+    DIAL_INNER_CIRCUMFERENCE,
+    pct / 100
+  );
+}
+
+/* --------------------------------------------------------------------------
+   Signature dials — presence (zones) and energy (efficiency + forecast)
+   -------------------------------------------------------------------------- */
+
+const DIAL_CIRCUMFERENCE = 314.16;
+const DIAL_INNER_CIRCUMFERENCE = 226.19;
+
+function setDialProgress(el, circumference, fraction) {
+  if (!el) return;
+  const safe = Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : 0;
+  el.style.strokeDashoffset = (circumference * (1 - safe)).toFixed(2);
+}
+
+function isDeviceOn(deviceId) {
+  const key = Object.keys(currentDeviceStates).find(
+    (candidate) => candidate.toLowerCase() === String(deviceId).toLowerCase()
+  );
+  const state = String(currentDeviceStates[key] || "").toUpperCase();
+  return state === "ON" || state === "DIM";
+}
+
+function countActiveZones() {
+  const zones = zoneContext.zones || [];
+  let active = 0;
+  for (const zone of zones) {
+    const assigned = Array.isArray(zone.assigned_devices) ? zone.assigned_devices : [];
+    if (assigned.some(isDeviceOn)) active += 1;
+  }
+  return active;
+}
+
+function updatePresenceDial(data) {
+  const occupants = Number(data.occupant_count || 0);
+  const occupied = String(data.occupancy_status || "").toLowerCase().includes("occupied");
+  const active = countActiveZones();
+  const total = zoneContext.total || 0;
+
+  const valueEl = document.getElementById("presence-dial-value");
+  if (valueEl) valueEl.textContent = String(occupants);
+
+  const zoneEl = document.getElementById("presence-dial-zones");
+  if (zoneEl) zoneEl.textContent = total > 0 ? `${active} / ${total}` : "No zones mapped";
+
+  const emptyEl = document.getElementById("presence-dial-empty");
+  if (emptyEl && data.empty_duration_sec !== undefined) {
+    emptyEl.textContent = `${Number(data.empty_duration_sec).toFixed(1)}s`;
+  }
+
+  const countdownEl = document.getElementById("presence-dial-countdown");
+  if (countdownEl && data.seconds_until_empty !== undefined) {
+    countdownEl.textContent = `${Number(data.seconds_until_empty).toFixed(1)}s`;
+  }
+
+  const stateEl = document.getElementById("presence-state");
+  if (stateEl) {
+    stateEl.className = `state-tag ${occupied ? "is-occupied" : "is-empty"}`;
+    stateEl.innerHTML = `<span class="dot" aria-hidden="true"></span> ${occupied ? "Occupied" : "Empty"}`;
+  }
+
+  const fraction = total > 0 ? active / total : 0;
+  setDialProgress(document.getElementById("presence-dial-arc"), DIAL_CIRCUMFERENCE, fraction);
+}
+
+function updateEnergyDial(metrics) {
+  const efficiency = Number(metrics.energy_efficiency_pct || 0);
+
+  const valueEl = document.getElementById("energy-dial-value");
+  if (valueEl) valueEl.textContent = `${efficiency.toFixed(1)}%`;
+  setDialProgress(document.getElementById("energy-dial-arc"), DIAL_CIRCUMFERENCE, efficiency / 100);
+
+  const netEl = document.getElementById("energy-dial-net");
+  if (netEl && metrics.saved_kwh !== undefined) {
+    netEl.textContent = `${Number(metrics.saved_kwh).toFixed(4)} kWh`;
+  }
+
+  const baseEl = document.getElementById("energy-dial-baseline");
+  if (baseEl) {
+    const rated =
+      metrics.rated_baseline_watts !== undefined
+        ? metrics.rated_baseline_watts
+        : metrics.baseline_power_watts || 0;
+    baseEl.textContent = `${Number(rated).toFixed(0)} W`;
+  }
+
+  const forecastEl = document.getElementById("energy-dial-forecast");
+  if (forecastEl) forecastEl.textContent = `${lastForecastPct}%`;
+  setDialProgress(
+    document.getElementById("energy-dial-forecast-arc"),
+    DIAL_INNER_CIRCUMFERENCE,
+    lastForecastPct / 100
+  );
+
+  const stateEl = document.getElementById("energy-dial-state");
+  if (stateEl && metrics.schedule_active !== undefined) {
+    stateEl.innerHTML = `<span class="dot" aria-hidden="true"></span> ${
+      metrics.schedule_active ? "Schedule active" : "Off-schedule"
+    }`;
+  }
 }
 
 function toggleDevice(deviceId) {
@@ -533,14 +683,14 @@ function initChart() {
         {
           label: 'Actual kWh',
           data: Array(24).fill(0),
-          backgroundColor: 'rgba(125, 224, 187, 0.88)',
+          backgroundColor: 'rgba(6, 51, 31, 0.9)',
           borderRadius: 6,
           borderWidth: 0,
         },
         {
           label: 'Baseline kWh',
           data: Array(24).fill(0),
-          backgroundColor: 'rgba(126, 200, 240, 0.78)',
+          backgroundColor: 'rgba(198, 150, 108, 0.6)',
           borderRadius: 6,
           borderWidth: 0,
         }
@@ -553,25 +703,44 @@ function initChart() {
       scales: {
         x: {
           grid: { display: false },
-          ticks: { color: '#8fb5a3', font: { size: 10 } }
+          ticks: { color: '#5c625e', font: { size: 10, weight: '600' } }
         },
         y: {
           beginAtZero: true,
           suggestedMax: 0.005,
-          grid: { color: 'rgba(125, 224, 187, 0.08)' },
+          grid: { color: 'rgba(186, 187, 199, 0.24)' },
           ticks: {
-            color: '#8fb5a3',
-            font: { size: 10 },
+            color: '#5c625e',
+            font: { size: 10, weight: '600' },
             callback: function(val) {
               if (val < 0.01 && val > 0) return val.toFixed(4);
               return val.toFixed(3);
             }
           },
-          title: { display: true, text: 'Energy (kWh)', color: '#74b996', font: { size: 10 } }
+          title: { display: true, text: 'Energy (kWh)', color: '#5c625e', font: { size: 10, weight: '700' } }
         }
       },
       plugins: {
-        legend: { labels: { color: '#eef8f1', font: { size: 11 } } }
+        legend: {
+          labels: {
+            color: '#1e2320',
+            font: { size: 11, weight: '700' },
+            usePointStyle: true,
+            pointStyle: 'circle',
+            generateLabels: function (chart) {
+              const palette = ['#06331f', '#c6966c'];
+              return chart.data.datasets.map((ds, i) => ({
+                text: ds.label,
+                fillStyle: palette[i % palette.length],
+                strokeStyle: palette[i % palette.length],
+                lineWidth: 0,
+                pointStyle: 'circle',
+                hidden: !chart.isDatasetVisible(i),
+                datasetIndex: i,
+              }));
+            }
+          }
+        }
       }
     }
   });
@@ -589,6 +758,10 @@ function bindGlobalEvents() {
     if (e.key === "Escape") {
       toggleWeeklyModal(false);
     }
+  });
+
+  window.addEventListener("zone-config-updated", (e) => {
+    loadZoneContext(e.detail);
   });
 }
 
